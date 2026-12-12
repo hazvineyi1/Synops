@@ -321,7 +321,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       // submissions, sessions, case studies, activities) are not part of this build and are removed.
       return [{
         items: [
-          { label: t('nav.reviewQueue', 'Review queue'), href: '/practice/review', icon: ClipboardCheck },
+          ...(isMrbHub ? [] : [{ label: t('nav.reviewQueue', 'Review queue'), href: '/practice/review', icon: ClipboardCheck }]),
           { label: t('nav.myCandidates', 'My candidates'), href: '/practice/tutoring', icon: UserCheck },
           { label: t('nav.learners'), href: '/coach', icon: Users },
         ],
@@ -386,7 +386,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           heading: t('nav.groups.delivery', 'Delivery & Coaching'),
           items: [
             { label: t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
-            { label: t('nav.reviewQueue', 'Review queue'), href: '/practice/review', icon: ClipboardCheck },
+            ...(isMrbHub ? [] : [{ label: t('nav.reviewQueue', 'Review queue'), href: '/practice/review', icon: ClipboardCheck }]),
             { label: t('nav.framework', 'Leadership framework'), href: '/practice/framework', icon: Network },
             { label: t('nav.tutors', 'Tutors'), href: '/practice/tutoring', icon: UserCheck },
             { label: t('nav.classInsights', 'Class insights'), href: '/class-insights', icon: Activity },

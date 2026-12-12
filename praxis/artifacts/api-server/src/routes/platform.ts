@@ -1735,7 +1735,7 @@ router.post("/platform/seed-mrb-practice", requireAuth, requireSuperAdmin, async
     for (const c of MRB_PRACTICE_CREDENTIALS) {
       await db.execute(sql`
         INSERT INTO practice_credentials (partner_id, code, title, summary, activity_brief, gateway_guidance, example_assignment, rationale, sort)
-        VALUES (${pid}, ${c.code}, ${c.title}, ${c.summary}, ${c.brief}, ${MRB_GATEWAY}, ${MRB_EXAMPLE_ASSIGNMENT}, ${c.rationale}, ${c.sort})
+        VALUES (${pid}, ${c.code}, ${c.title}, ${c.summary}, ${c.brief}, ${MRB_GATEWAY}, ${c.code === "TEAM-FORMATION" ? MRB_EXAMPLE_ASSIGNMENT : null}, ${c.rationale}, ${c.sort})
         ON CONFLICT (partner_id, code) DO UPDATE SET
           title = EXCLUDED.title, summary = EXCLUDED.summary, activity_brief = EXCLUDED.activity_brief,
           gateway_guidance = EXCLUDED.gateway_guidance, example_assignment = EXCLUDED.example_assignment, rationale = EXCLUDED.rationale, sort = EXCLUDED.sort`);
@@ -1905,7 +1905,7 @@ export async function provisionMrbHubTenant(opts: { customDomain?: string | null
     for (const c of MRB_PRACTICE_CREDENTIALS) {
       await db.execute(sql`
         INSERT INTO practice_credentials (partner_id, code, title, summary, activity_brief, gateway_guidance, example_assignment, rationale, sort)
-        VALUES (${pid}, ${c.code}, ${c.title}, ${c.summary}, ${c.brief}, ${MRB_GATEWAY}, ${MRB_EXAMPLE_ASSIGNMENT}, ${c.rationale}, ${c.sort})
+        VALUES (${pid}, ${c.code}, ${c.title}, ${c.summary}, ${c.brief}, ${MRB_GATEWAY}, ${c.code === "TEAM-FORMATION" ? MRB_EXAMPLE_ASSIGNMENT : null}, ${c.rationale}, ${c.sort})
         ON CONFLICT (partner_id, code) DO UPDATE SET
           title = EXCLUDED.title, summary = EXCLUDED.summary, activity_brief = EXCLUDED.activity_brief,
           gateway_guidance = EXCLUDED.gateway_guidance, example_assignment = EXCLUDED.example_assignment, rationale = EXCLUDED.rationale, sort = EXCLUDED.sort`);

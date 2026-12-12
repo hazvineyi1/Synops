@@ -46,6 +46,27 @@ const PEOPLE = [
   { who: "An independent reviewer", what: "An academic or experienced practitioner who reviews your portfolio. MRB moderates decisions." },
 ];
 
+// The hub at MRB's own address is a space for making sense of practice: choosing which credential to
+// claim, submitting and review stay with MRB in its own portal, so the hub never promises them.
+const HUB_STEPS = [
+  ...STEPS.slice(0, 3),
+  { n: "4", title: "Take it to MRB", body: "When your portfolio is ready, you submit it through MRB's own portal. Submission and review happen there, not here." },
+];
+
+const HUB_PEOPLE = [
+  { who: "You, the candidate", what: "Bring real work, reflect on it over time, and do the thinking." },
+  { who: "Your tutor", what: "Coaches you through the programme and can see what you are working on." },
+  { who: "Mutale", what: "An AI thinking partner that asks questions, offers ideas to test, and never decides for you. It can get things wrong, so weigh what it suggests." },
+  { who: "MRB", what: "Receives your portfolio through its own portal, where it is reviewed with developmental feedback." },
+];
+
+const HUB_PRINCIPLES = [
+  { k: "Practice", v: "Real work, not coursework" },
+  { k: "Reflection", v: "Coached, never graded" },
+  { k: "Over time", v: "Reflect whenever it suits you" },
+  { k: "Low data", v: "Works on a phone, offline too" },
+];
+
 const PRINCIPLES = [
   { k: "Practice", v: "Real work, not coursework" },
   { k: "Reflection", v: "Coached, never graded" },
@@ -129,7 +150,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
             <p style={{ fontSize: 17, lineHeight: 1.6, color: "#e5e5e5", maxWidth: 620, margin: "14px 0 0" }}>
               Leadership is exercised through people, not over them.{" "}
               {hub
-                ? "This is where you turn your real work into a recognised Practice Credential, reviewed against MRB's Framework for Advanced Leadership Practice."
+                ? "This is your space to make sense of your practice: reflect on real work over time, with MRB's Framework for Advanced Leadership Practice beside you."
                 : "This demo shows how a leader turns real work into a recognised Practice Credential, assessed against MRB's Framework for Advanced Leadership Practice."}
             </p>
             <div style={{ marginTop: 28, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14 }}>
@@ -171,7 +192,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
           <div style={{ maxWidth: MAX, margin: "0 auto", padding: "52px 20px" }}>
             <SectionHeading center>How a credential works</SectionHeading>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 16 }}>
-              {STEPS.map((s) => (
+              {(hub ? HUB_STEPS : STEPS).map((s) => (
                 <div key={s.n} style={{ background: "#fff", border: `1px solid ${BORDER}`, borderRadius: 8, padding: 20, display: "flex", gap: 14 }}>
                   <div style={{ flex: "0 0 auto", width: 36, height: 36, borderRadius: 6, background: PANEL, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: SERIF, fontSize: 18, color: INK }}>{s.n}</div>
                   <div>
@@ -196,7 +217,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
                 range together.
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 24 }}>
-                {PRINCIPLES.map((p) => (
+                {(hub ? HUB_PRINCIPLES : PRINCIPLES).map((p) => (
                   <div key={p.k} style={{ background: "#F0F0F0", borderRadius: 6, padding: "16px 12px", textAlign: "center" }}>
                     <div style={{ fontFamily: SERIF, fontWeight: 600, fontSize: 20, color: INK }}>{p.k}</div>
                     <div style={{ fontSize: 12.5, color: MUTED, marginTop: 4 }}>{p.v}</div>
@@ -207,7 +228,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
             <div style={{ background: "#fff", border: `1px solid ${BORDER}`, borderRadius: 8, padding: 24, alignSelf: "start" }}>
               <h3 style={{ fontFamily: SERIF, fontWeight: 600, fontSize: 20, margin: "0 0 14px" }}>Who is involved</h3>
               <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-                {PEOPLE.map((p) => (
+                {(hub ? HUB_PEOPLE : PEOPLE).map((p) => (
                   <li key={p.who} style={{ display: "flex", gap: 10, padding: "8px 0", fontSize: 14, lineHeight: 1.5 }}>
                     <span aria-hidden style={{ flex: "0 0 auto", width: 6, height: 6, borderRadius: 3, background: MUTED, marginTop: 8 }} />
                     <span><strong style={{ color: INK, fontWeight: 600 }}>{p.who}.</strong> <span style={{ color: MUTED }}>{p.what}</span></span>
@@ -231,7 +252,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
         <div style={{ maxWidth: MAX, margin: "0 auto", padding: "32px 20px", fontSize: 13, lineHeight: 1.6 }}>
           <p style={{ margin: 0, maxWidth: 640 }}>
             {hub
-              ? "Framework for Advanced Leadership Practice v2.1, published by The Manchester Review Board. Every decision comes with developmental feedback, and accepted credentials are issued as verifiable digital records."
+              ? "Framework for Advanced Leadership Practice v2.1, published by The Manchester Review Board. Portfolios are submitted and reviewed through MRB's own portal."
               : "Demo build. People, organisations and examples are composites. Credential wording and examples are illustrative until approved by the MRB academic board. Framework for Advanced Leadership Practice v2.1, published by The Manchester Review Board."}
           </p>
           <div style={{ borderTop: "1px solid #4a4a4a", marginTop: 20, paddingTop: 14, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
