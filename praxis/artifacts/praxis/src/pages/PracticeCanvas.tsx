@@ -8,6 +8,7 @@ import { demoProfile, type Audience } from '@/lib/demoProfile';
 import { NameItDiscovery } from '@/pages/NameItDiscovery';
 import { CycleRing } from '@/components/editorial';
 import { useBrandTheme } from '@/context/ThemeProvider';
+import { isMrbHub } from '@/lib/hub';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -320,8 +321,10 @@ export function PracticeCanvas() {
           {cc && cc.status === 'reviewed' && <ExemplarShare id={id} />}
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
+          {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
+          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} evidence={evidence} />}
           {/* The gateway opens only when the cycle is whole. */}
-          {!submitted && (litCount >= 4
+          {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
             : (
               <Card className="rounded-none p-5 flex items-center gap-3 text-sm text-muted-foreground">
@@ -329,7 +332,7 @@ export function PracticeCanvas() {
                 Work all four moves of the cycle to open the gateway. {4 - litCount} to go.
               </Card>
             ))}
-          {submitted && <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />}
+          {!isMrbHub && submitted && <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />}
         </div>
 
         {/* The wider coach panel is only for the leadership programme; educators use the focused popup. */}
@@ -348,7 +351,7 @@ function GuidanceStrip({ cc }: { cc: any }) {
   const [open, setOpen] = useState<string | null>(null);
   if (!cc) return null;
   const items = [
-    { k: 'gateway', label: 'How this is reviewed', icon: CheckCircle2, body: cc.gateway_guidance },
+    { k: 'gateway', label: isMrbHub ? "MRB's three gateways" : 'How this is reviewed', icon: CheckCircle2, body: cc.gateway_guidance },
     { k: 'example', label: 'Example', icon: BookOpen, body: cc.example_assignment },
   ].filter((i) => i.body);
   if (!items.length) return null;
@@ -1008,6 +1011,46 @@ function ExemplarShare({ id }: { id: string }) {
           </div>
         </div>
       )}
+    </Card>
+  );
+}
+
+/**
+ * MRB hub only. Submission and review sit with MRB, in its own portal. This card says so plainly,
+ * offers MRB's three gateways as a self-check (published in the programme handbook), and copies the
+ * candidate's own reflections and evidence as plain text so they can bring them into the portal.
+ */
+function MrbHandover({ title, reflections, evidence }: { title: string; reflections: Reflection[]; evidence: Evidence[] }) {
+  const [copied, setCopied] = useState(false);
+  const text = () => {
+    const lines: string[] = [title, ''];
+    if (reflections.length) {
+      lines.push('Reflections');
+      for (const r of reflections) lines.push(`${stageLabel(r.stage)} (${new Date(r.created_at).toLocaleDateString()}): ${r.content}`);
+      lines.push('');
+    }
+    if (evidence.length) {
+      lines.push('Evidence');
+      for (const e of evidence) lines.push(`- ${[e.title, e.body, e.url].filter(Boolean).join(' | ')}`);
+    }
+    return lines.join('\n');
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { /* clipboard blocked */ } };
+  const empty = reflections.length === 0 && evidence.length === 0;
+  return (
+    <Card className="rounded-none p-5 space-y-3">
+      <div className="ed-overline text-muted-foreground">Taking it to MRB</div>
+      <p className="text-sm">When your portfolio is ready, you submit it through MRB&apos;s own portal. Submission and review happen there, not in this hub.</p>
+      <div className="text-sm space-y-1.5">
+        <div className="text-xs font-medium text-muted-foreground">Check your work against MRB&apos;s three gateways</div>
+        <div>1. A relevant activity from your practice</div>
+        <div>2. Your personal contribution is clear</div>
+        <div>3. Your learning from practice is shown</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy my reflections and evidence'}</Button>
+        <span className="text-xs text-muted-foreground">{empty ? 'Nothing to copy yet.' : 'Paste them into MRB\'s portal and shape them into your submission.'}</span>
+      </div>
     </Card>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { isMrbHub } from '@/lib/hub';
 import { useLocation } from 'wouter';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useGetMe } from '@workspace/api-client-react';
@@ -181,7 +182,7 @@ const AUD: Record<Audience, {
 
 function Orientation({ name, programName, audience, coachName, guided, hasCredentials, onStart }: { name?: string; programName: string; audience: Audience; coachName: string; guided: boolean; hasCredentials: boolean; onStart: () => void }) {
   const [open, setOpen] = useState(!hasCredentials || guided);
-  const a = AUD[audience];
+  const a = isMrbHub ? MRB_HUB_AUD : AUD[audience];
   const goal = a.goal;
   const steps: [string, string][] = a.steps(coachName);
   return (
@@ -250,6 +251,20 @@ function StageDots({ lit }: { lit: Record<string, boolean> }) {
   );
 }
 
+// MRB Practice Hub (its own deployment): a space for making sense of practice. Choosing which
+// credential to claim, submitting and review all sit with MRB in its own portal, so the hub's wording
+// never promises submission, review or a verifiable credential here.
+const MRB_HUB_AUD = {
+  ...AUD.leadership,
+  goal: 'This is your space to make sense of your practice. Choose the credential you are working on, bring something real from your work, and reflect on it with your coach over time. Everything you write and gather is kept here for you to draw on. When your portfolio is ready, you submit it to MRB through MRB\'s own portal, as your programme handbook explains.',
+  steps: (coach: string) => [
+    ['Choose what you are working on', 'Pick the credential you are working towards, and say in a line why it fits your practice.'],
+    ['Do the work', 'Use something real from your practice, from the last six months if you like. Use roles, not names.'],
+    [`Reflect with ${coach}`, 'Your coach asks rather than tells, helping you see what happened for you and for the people around you.'],
+    ['Take it to MRB', 'When you are ready, prepare your portfolio from what you have gathered here and submit it through MRB\'s portal. Submission and review happen there, not here.'],
+  ] as [string, string][],
+};
+
 export function PracticeHome() {
   const [, navigate] = useLocation();
   const qc = useQueryClient();
@@ -258,7 +273,7 @@ export function PracticeHome() {
   const prof = demoProfile(brand?.displayName);
   const { audience, coachName, themeClass, showWhatsApp } = prof;
   const guidedDemo = prof.guided; // the guided practice UX (educator PD, PEJ Justice)
-  const aud = AUD[audience];
+  const aud = isMrbHub ? MRB_HUB_AUD : AUD[audience];
   const programName = brand?.displayName || 'Practice';
   const { data: me } = useGetMe();
   const { data: mine = [] } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
@@ -267,7 +282,8 @@ export function PracticeHome() {
   const [picking, setPicking] = useState(false);
   const chosenIds = new Set(mine.map((m) => m.credential_id));
   const available = catalogue.filter((c) => !chosenIds.has(c.id));
-  const anyLocked = mine.some((m) => m.sequence_locked);
+  // In the MRB hub the order and lock of credentials is MRB's process, so the hub never offers them.
+  const anyLocked = isMrbHub || mine.some((m) => m.sequence_locked);
   const progress = overallProgress(mine as any);
   const move = nextMove(mine as any);
   const stateWord = mine.length === 0 ? 'Not started' : progress === 0 ? 'Beginning' : progress < 0.5 ? 'Underway' : progress < 1 ? 'Deep in practice' : 'Full range';
@@ -327,7 +343,7 @@ export function PracticeHome() {
               <div className="flex-1"><Meter value={progress} /></div>
               <div className="ed-num text-sm text-muted-foreground w-10 text-right">{Math.round(progress * 100)}%</div>
             </div>
-            <p className="text-xs text-muted-foreground mt-1.5">How far you have worked the four-move cycle across all your credentials. It is not a grade, and it does not need to reach 100 percent to submit.</p>
+            <p className="text-xs text-muted-foreground mt-1.5">How far you have worked the four-move cycle across all your credentials. It is not a grade{isMrbHub ? '.' : ', and it does not need to reach 100 percent to submit.'}</p>
           </div>
         )}
         {guided && (
@@ -430,7 +446,7 @@ export function PracticeHome() {
                           {cta}
                           <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                         </button>
-                        {m.sequence_locked && <span className="ed-overline text-muted-foreground inline-flex items-center gap-1"><Lock className="h-3 w-3" /> Locked</span>}
+                        {!isMrbHub && m.sequence_locked && <span className="ed-overline text-muted-foreground inline-flex items-center gap-1"><Lock className="h-3 w-3" /> Locked</span>}
                       </div>
                     </div>
                   </div>
@@ -443,7 +459,7 @@ export function PracticeHome() {
 
       <LongitudinalTwin coachName={coachName} />
 
-      {mine.length >= 2 && !anyLocked && (
+      {!isMrbHub && mine.length >= 2 && !anyLocked && (
         <EditorialCard className="p-5 flex items-center justify-between gap-3">
           <div className="text-sm text-muted-foreground">Happy with your credentials and their order? Locking sets your sequence for the programme. You can still work them in any order.</div>
           <Button size="sm" variant="outline" className="gap-1.5 shrink-0 rounded-none" onClick={() => mine.forEach((m) => patch.mutate({ id: m.id, body: { lockSequence: true } }))}><Lock className="h-4 w-4" /> Lock my sequence</Button>
@@ -456,7 +472,7 @@ export function PracticeHome() {
 function ChooseRow({ cred, audience, guided, onChoose, busy, disabled }: { cred: Credential; audience: Audience; guided: boolean; onChoose: (justification: string) => void; busy: boolean; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [why, setWhy] = useState('');
-  const a = AUD[audience];
+  const a = isMrbHub ? MRB_HUB_AUD : AUD[audience];
   const outcome = audience === 'educator'
     ? 'At the end: a verifiable credential recognising you can do this, that you can show your school, a registration body, or a new employer.'
     : 'At the end: a verifiable credential recognising you can do this, that you can share and verify.';

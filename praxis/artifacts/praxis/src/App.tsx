@@ -167,9 +167,9 @@ function HomeRedirect() {
   // Practice-first build: a candidate's home is their credentials, not the LMS dashboard, so they
   // never land on a page that talks about courses, modules or grades.
   if (isSignedIn) {
-    // MRB hub: reviewers and tutors (role coach) start at their review queue, candidates at their
-    // credentials. Admins keep the dashboard and their management tools.
-    if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/review" />;
+    // MRB hub: tutors (role coach) start at their candidates, candidates at their credentials. Review
+    // happens in MRB's own portal, not the hub. Admins keep the dashboard and their management tools.
+    if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/tutoring" />;
     return <Redirect to={user?.role === 'learner' ? '/practice' : '/dashboard'} />;
   }
   // MRB hub at its own address: the root is the MRB Practice Hub front door, with sign-in.
