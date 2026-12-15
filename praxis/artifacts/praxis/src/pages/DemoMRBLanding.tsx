@@ -1,5 +1,5 @@
 /*
- * Front door for The MRB Hub.
+ * Front door for the Manchester Review Board Hub.
  *
  * MRB runs Practice Credentials, not courses: a candidate brings real leadership work, reflects on it,
  * names and tests the ideas that explain it, and submits evidence to an independent reviewer. The
@@ -74,11 +74,13 @@ const PRINCIPLES = [
   { k: "Recognition", v: "Verifiable credentials" },
 ];
 
-/** MRB wordmark: "The MRB." in its logotype colours. */
+/** MRB wordmark: "The Manchester Review Board." in its logotype colours. */
 function Wordmark({ size = 20 }: { size?: number }) {
   return (
-    <span aria-label="The MRB" style={{ fontFamily: SANS, fontWeight: 700, fontSize: size, lineHeight: 0.95, letterSpacing: "-0.03em", color: SLATE, display: "inline-block" }}>
-      The <span style={{ color: GREEN_LOGO }}>MRB</span><span style={{ color: GREEN_LOGO }}>.</span>
+    <span aria-label="The Manchester Review Board" style={{ fontFamily: SANS, fontWeight: 700, fontSize: size, lineHeight: 0.95, letterSpacing: "-0.03em", color: SLATE, display: "inline-block" }}>
+      The <span style={{ color: GREEN_LOGO }}>Manchester</span>
+      <br />
+      Review Board<span style={{ color: GREEN_LOGO }}>.</span>
     </span>
   );
 }
@@ -250,11 +252,11 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
         <div style={{ maxWidth: MAX, margin: "0 auto", padding: "32px 20px", fontSize: 13, lineHeight: 1.6 }}>
           <p style={{ margin: 0, maxWidth: 640 }}>
             {hub
-              ? "Framework for Advanced Leadership Practice v2.1, published by The MRB. Portfolios are submitted and reviewed through MRB's own portal."
-              : "Demo build. People, organisations and examples are composites. Credential wording and examples are illustrative until approved by the MRB academic board. Framework for Advanced Leadership Practice v2.1, published by The MRB."}
+              ? "Framework for Advanced Leadership Practice v2.1, published by The Manchester Review Board. Portfolios are submitted and reviewed through MRB's own portal."
+              : "Demo build. People, organisations and examples are composites. Credential wording and examples are illustrative until approved by the MRB academic board. Framework for Advanced Leadership Practice v2.1, published by The Manchester Review Board."}
           </p>
           <div style={{ borderTop: "1px solid #4a4a4a", marginTop: 20, paddingTop: 14, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
-            <span>© {new Date().getFullYear()} The MRB</span>
+            <span>© {new Date().getFullYear()} The Manchester Review Board</span>
             <span>Hub run for MRB by Synops Consulting</span>
           </div>
         </div>

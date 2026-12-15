@@ -1918,9 +1918,9 @@ export async function provisionMrbHubTenant(opts: { customDomain?: string | null
   // Bound to the hub's own host when one is given. The logo URL is absolute so emails and certificates
   // can load it; it waits on the hub's host.
   const logoUrl = customDomain ? `https://${customDomain}${MRB_WORDMARK_PATH}` : null;
-  await db.execute(sql`UPDATE brand_themes SET display_name = 'The MRB', primary_color = ${MRB_BRAND.primary}, secondary_color = ${MRB_BRAND.secondary}, accent_color = ${MRB_BRAND.accent}, font_family = ${MRB_BRAND.font}, logo_url = COALESCE(${logoUrl}, logo_url), credential_title = 'Practice Credential', custom_domain = COALESCE(${customDomain}, custom_domain), updated_at = now() WHERE tenant_id = ${pid}`);
+  await db.execute(sql`UPDATE brand_themes SET display_name = 'The Manchester Review Board', primary_color = ${MRB_BRAND.primary}, secondary_color = ${MRB_BRAND.secondary}, accent_color = ${MRB_BRAND.accent}, font_family = ${MRB_BRAND.font}, logo_url = COALESCE(${logoUrl}, logo_url), credential_title = 'Practice Credential', custom_domain = COALESCE(${customDomain}, custom_domain), updated_at = now() WHERE tenant_id = ${pid}`);
   await db.execute(sql`INSERT INTO brand_themes (id, tenant_id, tenant_type, display_name, primary_color, secondary_color, accent_color, font_family, logo_url, credential_title, custom_domain)
-    SELECT gen_random_uuid()::text, ${pid}, 'partner', 'The MRB', ${MRB_BRAND.primary}, ${MRB_BRAND.secondary}, ${MRB_BRAND.accent}, ${MRB_BRAND.font}, ${logoUrl}, 'Practice Credential', ${customDomain}
+    SELECT gen_random_uuid()::text, ${pid}, 'partner', 'The Manchester Review Board', ${MRB_BRAND.primary}, ${MRB_BRAND.secondary}, ${MRB_BRAND.accent}, ${MRB_BRAND.font}, ${logoUrl}, 'Practice Credential', ${customDomain}
     WHERE NOT EXISTS (SELECT 1 FROM brand_themes WHERE tenant_id = ${pid})`);
 
   const framework = await seedMrbFramework(pid);
