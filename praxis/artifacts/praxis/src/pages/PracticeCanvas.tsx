@@ -325,7 +325,7 @@ export function PracticeCanvas() {
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
           {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
-          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} evidence={evidence} />}
+          {isMrbHub && <MrbHandover cc={cc} title={cc?.title ?? 'Credential'} reflections={reflections} evidence={evidence} onChange={invalidate} />}
           {/* The gateway opens only when the cycle is whole. */}
           {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
@@ -1023,8 +1023,19 @@ function ExemplarShare({ id }: { id: string }) {
  * offers MRB's three gateways as a self-check (published in the programme handbook), and copies the
  * candidate's own reflections and evidence as plain text so they can bring them into the portal.
  */
-function MrbHandover({ title, reflections, evidence }: { title: string; reflections: Reflection[]; evidence: Evidence[] }) {
+function MrbHandover({ cc, title, reflections, evidence, onChange }: { cc: Mine | undefined; title: string; reflections: Reflection[]; evidence: Evidence[]; onChange: () => void }) {
   const [copied, setCopied] = useState(false);
+  // Show a tick at once; the saved value takes over when the credential reloads.
+  const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const patch = useMutation({
+    mutationFn: (body: Record<string, boolean>) => apiFetch(`/practice/me/credentials/${cc!.id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    onSuccess: onChange,
+  });
+  const gates = cc ? [
+    { label: 'A relevant activity from your practice', on: cc.self_g1, field: 'selfG1' },
+    { label: 'Your personal contribution is clear', on: cc.self_g2, field: 'selfG2' },
+    { label: 'Your learning from practice is shown', on: cc.self_g3, field: 'selfG3' },
+  ] : [];
   const text = () => {
     const lines: string[] = [title, ''];
     if (reflections.length) {
@@ -1038,17 +1049,27 @@ function MrbHandover({ title, reflections, evidence }: { title: string; reflecti
     }
     return lines.join('\n');
   };
-  const copy = async () => { try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { /* clipboard blocked */ } };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500);
+      // Counts that this step was reached; nothing that was copied is sent.
+      if (cc) void apiFetch(`/practice/me/credentials/${cc.id}/copied`, { method: 'POST', body: '{}' }).catch(() => {});
+    } catch { /* clipboard blocked */ }
+  };
   const empty = reflections.length === 0 && evidence.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
       <div className="ed-overline text-muted-foreground">Taking it to MRB</div>
-      <p className="text-sm">When your portfolio is ready, you submit it through MRB&apos;s own portal. Submission and review happen there, not in this hub.</p>
+      <p className="text-sm">When your portfolio is ready, you submit it through MRB&apos;s own portal. Submission and review happen there, not in the Hub.</p>
       <div className="text-sm space-y-1.5">
         <div className="text-xs font-medium text-muted-foreground">Check your work against MRB&apos;s three gateways</div>
-        <div>1. A relevant activity from your practice</div>
-        <div>2. Your personal contribution is clear</div>
-        <div>3. Your learning from practice is shown</div>
+        {gates.map((g, i) => (
+          <label key={g.field} className="flex items-start gap-2 cursor-pointer">
+            <input type="checkbox" className="mt-1" checked={ticked[g.field] ?? g.on}
+              onChange={(e) => { const v = e.target.checked; setTicked((t) => ({ ...t, [g.field]: v })); patch.mutate({ [g.field]: v }); }} />
+            <span>{i + 1}. {g.label}</span>
+          </label>
+        ))}
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button asChild size="sm" className="gap-1.5 rounded-none">

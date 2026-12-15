@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { recordActivity } from "../lib/hubUsage";
 import { db } from "@workspace/db";
 import {
   usersTable,
@@ -187,6 +188,7 @@ router.post("/auth/login", async (req, res) => {
     .update(usersTable)
     .set({ lastLoginAt: new Date(), status: user.status === "invited" ? "active" : user.status })
     .where(eq(usersTable.id, user.id));
+  void recordActivity(user.id, "sign_in");
 
   await logAttempt("success");
   // Fire-and-forget security alert to the super admin (partner-side accounts only).
@@ -457,6 +459,7 @@ router.post("/auth/demo-login", async (req, res) => {
     expiresAt: sessionExpiry(),
   });
   await db.update(usersTable).set({ lastLoginAt: new Date() }).where(eq(usersTable.id, user.id));
+  void recordActivity(user.id, "sign_in");
   await db
     .insert(loginEventsTable)
     .values({ userId: user.id, email: user.email, outcome: "success", ipAddress: ip, userAgent: typeof ua === "string" ? ua : null })

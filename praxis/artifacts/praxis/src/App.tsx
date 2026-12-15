@@ -106,6 +106,7 @@ import { PracticeSets, PracticeSet, PracticeTopic } from '@/pages/PracticeSets';
 import { AttestPage } from '@/pages/AttestPage';
 import { VerifyPage } from '@/pages/VerifyPage';
 import { ProgramDashboard } from '@/pages/ProgramDashboard';
+import { EngagementDashboard } from '@/pages/EngagementDashboard';
 import { PracticeCanvas } from '@/pages/PracticeCanvas';
 import { PracticeReview } from '@/pages/PracticeReview';
 import { PracticeCredentialEdit } from '@/pages/PracticeCredentialEdit';
@@ -370,7 +371,8 @@ function Routes() {
         <ProtectedRoute path="/partner/org/:orgId" component={PartnerOrgHub} />
         <ProtectedRoute path="/partner/accounts" component={PartnerAccounts} />
         <ProtectedRoute path="/partner/settings" component={PartnerSettings} />
-        <ProtectedRoute path="/program" component={ProgramDashboard} />
+        {/* MRB hub: review results live in MRB's portal, so its staff see engagement instead. */}
+        <ProtectedRoute path="/program" component={isMrbHub ? EngagementDashboard : ProgramDashboard} />
         <ProtectedRoute path="/practice/review" component={PracticeReview} />
         <ProtectedRoute path="/practice/framework" component={PracticeFramework} />
         <ProtectedRoute path="/practice/tutoring" component={PracticeTutoring} />

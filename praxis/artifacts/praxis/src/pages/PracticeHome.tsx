@@ -265,6 +265,32 @@ const MRB_HUB_AUD = {
   ] as [string, string][],
 };
 
+/**
+ * MRB hub only: a plain statement of who can see what. It must stay true to the server: tutors get the
+ * plan only (/practice/tutoring), full portfolios are open to Hub administrators only, and staff
+ * statistics are group figures with a minimum group size (/practice/engagement).
+ */
+function WhoSeesWhat({ coachName }: { coachName: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="border border-border bg-card px-4 py-3 text-sm">
+      <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        Who can see your work in the Hub {open ? '\u2212' : '+'}
+      </button>
+      {open && (
+        <ul className="mt-2 space-y-1.5 list-disc pl-5 text-muted-foreground">
+          <li>Your tutor sees which credentials you are working on, how far along each is, and your reason for choosing it. Your tutor does not see your reflections, your evidence or your conversations with {coachName}.</li>
+          <li>Hub staff see figures for the whole group, such as how many candidates were active this week. They never see a figure for a group smaller than five people, and these figures never include what you write.</li>
+          <li>Hub administrators can open your work only to support you or to keep the Hub running.</li>
+          <li>In a Learning Set, the members of your set see what you post there.</li>
+          <li>MRB sees your work when you copy it into MRB&apos;s own portal yourself.</li>
+          <li>What you write to {coachName} is sent to Anthropic, the AI provider, to produce each reply.</li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function PracticeHome() {
   const [, navigate] = useLocation();
   const qc = useQueryClient();
@@ -353,6 +379,7 @@ export function PracticeHome() {
 
       {/* Start here: a warm orientation with clear goals and steps, especially for new candidates. */}
       <Orientation name={me?.firstName ?? undefined} programName={programName} audience={audience} coachName={coachName} guided={guidedDemo} hasCredentials={mine.length > 0} onStart={goToChoose} />
+      {isMrbHub && <WhoSeesWhat coachName={coachName} />}
 
       {/* Adaptive next move, only once they have credentials (a new user starts from the picker below). */}
       {mine.length > 0 && <NextMoveBanner move={move} onCta={onNextMove} />}
