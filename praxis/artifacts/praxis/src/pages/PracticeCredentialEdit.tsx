@@ -86,7 +86,7 @@ export function PracticeCredentialEdit() {
           </FieldBlock>
         )}
 
-        <FieldBlock label="How this is reviewed" icon={<CheckCircle2 className="h-3.5 w-3.5" />} hint="What the reviewer looks for; pass or resubmit with feedback.">
+        <FieldBlock label="How this is reviewed" icon={<CheckCircle2 className="h-3.5 w-3.5" />} hint="What the reviewer looks for; recognised or referred for resubmission, both with developmental feedback.">
           <InlineField value={cred.gateway_guidance ?? ''} placeholder="Describe how it’s reviewed…" onSave={(v) => save('gateway_guidance', v)} />
         </FieldBlock>
 

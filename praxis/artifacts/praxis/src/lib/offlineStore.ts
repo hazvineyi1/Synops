@@ -50,3 +50,27 @@ export function loadDraft(key: string): string {
 export function saveDraft(key: string, v: string) {
   try { if (v) localStorage.setItem('praxis_draft_' + key, v); else localStorage.removeItem('praxis_draft_' + key); } catch { /* ignore */ }
 }
+
+/**
+ * Structured drafts, for work that is not a single string: the coach conversation behind a box. A
+ * reflection can take a couple of hours and happen over several sittings, so the exchange that
+ * produced it has to survive a closed popup, a reload and a dropped connection exactly as the typing
+ * does. Falls back to the given value whenever storage is unavailable or the stored shape is stale.
+ */
+export function loadDraftJSON<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem('praxis_draft_' + key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed == null ? fallback : (parsed as T);
+  } catch { return fallback; }
+}
+export function saveDraftJSON(key: string, v: unknown) {
+  try {
+    if (v == null || (Array.isArray(v) && v.length === 0)) localStorage.removeItem('praxis_draft_' + key);
+    else localStorage.setItem('praxis_draft_' + key, JSON.stringify(v));
+  } catch { /* ignore quota */ }
+}
+export function clearDraft(key: string) {
+  try { localStorage.removeItem('praxis_draft_' + key); } catch { /* ignore */ }
+}
