@@ -1,5 +1,5 @@
 /*
- * Front door for the Manchester Review Board Practice Hub.
+ * Front door for the Manchester Review Board Hub.
  *
  * MRB runs Practice Credentials, not courses: a candidate brings real leadership work, reflects on it,
  * names and tests the ideas that explain it, and submits evidence to an independent reviewer. The
@@ -114,13 +114,13 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
     }
   };
 
-  const ctaLabel = hub ? "Sign in to the Practice Hub" : busy ? "Opening the Practice Hub…" : "Enter the Practice Hub";
+  const ctaLabel = hub ? "Sign in to the Hub" : busy ? "Opening the Hub…" : "Enter the Hub";
 
   return (
     <div style={{ minHeight: "100vh", background: PAGE, color: INK, fontFamily: SANS }}>
       {/* Slim top bar, as on themrb.org.uk */}
       <div style={{ background: `linear-gradient(90deg, ${CHARCOAL}, ${CHARCOAL_HI})`, color: "#e5e5e5", fontSize: 12.5, textAlign: "center", padding: "7px 16px" }}>
-        {hub ? "Practice Credentials · Framework for Advanced Leadership Practice" : "Practice Hub demo · Framework for Advanced Leadership Practice"}
+        {hub ? "Practice Credentials · Framework for Advanced Leadership Practice" : "Hub demo · Framework for Advanced Leadership Practice"}
       </div>
 
       {/* Header: wordmark left, sign-in right */}
@@ -128,7 +128,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
         <div style={{ maxWidth: MAX, margin: "0 auto", padding: "12px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
           <Wordmark size={19} />
           <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-            <span style={{ fontSize: 14, color: MUTED }}>Practice Hub</span>
+            <span style={{ fontSize: 14, color: MUTED }}>Hub</span>
             <button
               onClick={enter}
               disabled={busy}
@@ -257,7 +257,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
           </p>
           <div style={{ borderTop: "1px solid #4a4a4a", marginTop: 20, paddingTop: 14, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
             <span>© {new Date().getFullYear()} The Manchester Review Board</span>
-            <span>Practice Hub run for MRB by Synops Consulting</span>
+            <span>Hub run for MRB by Synops Consulting</span>
           </div>
         </div>
       </footer>

@@ -839,7 +839,7 @@ router.get("/practice/evidence/:id/download", requireAuth, async (req, res) => {
 // POST /practice/me/credentials/:id/submit -- send the portfolio to an independent reviewer's queue.
 router.post("/practice/me/credentials/:id/submit", requireAuth, async (req, res) => {
   // MRB hub: submission and review sit with MRB in its own portal, never in the hub.
-  if (hubMode() === "mrb") { res.status(403).json({ error: "Portfolios are submitted through MRB's own portal, not the Practice Hub." }); return; }
+  if (hubMode() === "mrb") { res.status(403).json({ error: "Portfolios are submitted through MRB's own portal, not the Hub." }); return; }
   const uid = req.userId!;
   const own = await rows<{ id: string; partner_id: string; reviewer_id: string | null }>(sql`
     SELECT id, partner_id, reviewer_id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
@@ -912,7 +912,7 @@ router.get("/practice/portfolio/:id", requireAuth, async (req, res) => {
 // POST /practice/portfolio/:id/review -- record a gateway-based, developmental review. No pass/fail:
 // outcome is 'reviewed' or 'referred' (for resubmission); both carry developmental feedback.
 router.post("/practice/portfolio/:id/review", requireAuth, async (req, res) => {
-  if (hubMode() === "mrb") { res.status(403).json({ error: "Review happens in MRB's own portal, not the Practice Hub." }); return; }
+  if (hubMode() === "mrb") { res.status(403).json({ error: "Review happens in MRB's own portal, not the Hub." }); return; }
   if (!isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
   const uid = req.userId!;
   // Certification gate: once a reference set exists, only certified reviewers (or a super admin) may
