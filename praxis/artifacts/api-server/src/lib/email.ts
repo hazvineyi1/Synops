@@ -11,6 +11,11 @@
  * To use a different provider (SMTP/SendGrid/Postmark), swap the body of sendEmail() only.
  */
 
+import { hubMode } from "./hub";
+
+/** Product name used in emails: "Hub" on the MRB deployment, "Praxis" everywhere else. */
+const productName = () => (hubMode() === "mrb" ? "Hub" : "Praxis");
+
 export function emailEnabled(): boolean {
   return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 }
@@ -41,7 +46,8 @@ const esc = (s: string) => s.replace(/[<>&]/g, (c) => (c === "<" ? "&lt;" : c ==
  */
 export async function sendSetPasswordEmail(to: string, name: string | null, link: string, mode: "invite" | "reset"): Promise<{ ok: boolean; error?: string }> {
   const who = name ? esc(name) : "there";
-  const heading = mode === "invite" ? "You've been given access to Praxis" : "Reset your Praxis password";
+  const product = productName();
+  const heading = mode === "invite" ? `You've been given access to ${product}` : `Reset your ${product} password`;
   const lead = mode === "invite"
     ? "An account has been created for you. Set a password to sign in."
     : "Use the button below to set a new password. If you did not request this, you can ignore this email.";
