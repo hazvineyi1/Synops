@@ -19,6 +19,12 @@ import { HUB_ADMIN_ALLOWED, hubAdminMayCall, firstSegment } from "./hubAdminAcce
 
 export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
   if (hubMode() !== "mrb") { next(); return; }
+  // Consent is required for every signed-in role. These routes authenticate
+  // the caller themselves and only read or write that caller's consent.
+  if (
+    (req.method === "POST" && /^\/consent\/?$/i.test(req.path)) ||
+    (req.method === "GET" && /^\/consent\/status\/?$/i.test(req.path))
+  ) { next(); return; }
   if (HUB_ADMIN_ALLOWED.has(firstSegment(req.path))) { next(); return; }
 
   const token = req.cookies?.[SESSION_COOKIE];
