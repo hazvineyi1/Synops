@@ -91,16 +91,18 @@ function Held({ minGroup }: { minGroup: number }) {
   return <p className="text-sm text-muted-foreground flex items-center gap-2"><Lock className="h-4 w-4" /> Shown once at least {minGroup} people take part, so no one can be singled out.</p>;
 }
 
-export function EngagementDashboard() {
+export function EngagementDashboard({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useSession();
   const pid = user?.partnerId ?? getActivePartnerId() ?? '';
   const q = pid ? `?partnerId=${encodeURIComponent(pid)}` : '';
   const { data, error } = useQuery({ queryKey: ['hub-engagement', pid], queryFn: () => apiFetch<Data>(`/practice/engagement${q}`) });
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <PageHeader title="Engagement" icon={Activity}
-        subtitle="How candidates are using the Hub. Review happens in MRB's portal, so these figures describe engagement, not results." />
+    <div className={embedded ? 'space-y-6' : 'max-w-5xl mx-auto space-y-6'}>
+      {embedded
+        ? <p className="text-sm text-muted-foreground">How candidates are using the Hub. Review happens in MRB&apos;s portal, so these figures describe engagement, not results.</p>
+        : <PageHeader title="Engagement" icon={Activity}
+            subtitle="How candidates are using the Hub. Review happens in MRB's portal, so these figures describe engagement, not results." />}
 
       {error ? <Card className="rounded-none p-6 text-sm text-muted-foreground">These statistics could not be loaded.</Card>
       : !data ? <Card className="rounded-none p-10 text-center text-sm text-muted-foreground">Loading...</Card>

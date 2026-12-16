@@ -8,7 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Copy, UserPlus, Check, Send, Link2, Loader2 } from 'lucide-react';
+import { Copy, UserPlus, Check, Send, Link2, Loader2, Users, MessageSquare } from 'lucide-react';
+import { EngagementDashboard } from '@/pages/EngagementDashboard';
 
 /**
  * MRB hub administration: one place for the MRB administrator to run the hub. Everything here talks to
@@ -57,6 +58,13 @@ function OverviewTab({ go }: { go: (t: string) => void }) {
   if (error || !data) return <p className="text-sm text-red-600">{errText(error)}</p>;
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" className="rounded-none gap-1.5" onClick={() => go('people')}><UserPlus className="h-4 w-4" /> Add a person</Button>
+        <Button size="sm" variant="outline" className="rounded-none gap-1.5" onClick={() => go('learners')}><Users className="h-4 w-4" /> Assign tutors</Button>
+        <Button size="sm" variant="outline" className="rounded-none gap-1.5" onClick={() => go('messages')}><MessageSquare className="h-4 w-4" /> Send a message</Button>
+        <Button size="sm" variant="outline" className="rounded-none gap-1.5" onClick={() => go('join')}><Link2 className="h-4 w-4" /> Share a join link</Button>
+        <Button size="sm" variant="outline" className="rounded-none gap-1.5" onClick={() => go('engagement')}>See engagement</Button>
+      </div>
       {data.pending > 0 && (
         <Card className="rounded-none p-4 flex items-center justify-between gap-3">
           <div className="text-sm"><b>{data.pending}</b> {data.pending === 1 ? 'person is' : 'people are'} waiting for your approval.</div>
@@ -80,6 +88,7 @@ function OverviewTab({ go }: { go: (t: string) => void }) {
 // ── People ──────────────────────────────────────────────────────────────────────────────────────
 function PeopleTab() {
   const qc = useQueryClient();
+  const isOwner = useSession().user?.role === 'super_admin';
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
@@ -122,8 +131,10 @@ function PeopleTab() {
           <Input placeholder="Email" value={add.email} onChange={(e) => setAdd({ ...add, email: e.target.value })} className="md:col-span-2" />
           <Input placeholder="First name" value={add.firstName} onChange={(e) => setAdd({ ...add, firstName: e.target.value })} />
           <Input placeholder="Last name" value={add.lastName} onChange={(e) => setAdd({ ...add, lastName: e.target.value })} />
-          <select className="border rounded-none px-2 text-sm bg-background" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}>
+          <select className="border rounded-none px-2 text-sm bg-background" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })} aria-label="Role">
             <option value="learner">Learner</option><option value="coach">Tutor</option>
+            {/* Only the platform owner may add another MRB administrator (the server enforces this too). */}
+            {isOwner && <option value="mrb_admin">Administrator</option>}
           </select>
         </div>
         <div className="flex items-center gap-3">
@@ -444,7 +455,10 @@ function ViewAsPanel() {
 
 export function MrbAdmin() {
   const { user } = useSession();
-  const [tab, setTab] = useState('overview');
+  // Open a tab straight from a link, for example /mrb-admin?tab=people.
+  const TABS = ['overview', 'people', 'learners', 'tutors', 'engagement', 'messages', 'join', 'settings'];
+  const initial = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+  const [tab, setTab] = useState(initial && TABS.includes(initial) ? initial : 'overview');
   const [target, setTarget] = useState<{ id: string; label: string } | null>(null);
   const message = (id: string, label: string) => { setTarget({ id, label }); setTab('messages'); };
   return (
@@ -460,6 +474,7 @@ export function MrbAdmin() {
           <TabsTrigger value="people">People</TabsTrigger>
           <TabsTrigger value="learners">Learners</TabsTrigger>
           <TabsTrigger value="tutors">Tutors</TabsTrigger>
+          <TabsTrigger value="engagement">Engagement</TabsTrigger>
           <TabsTrigger value="messages">Messages</TabsTrigger>
           <TabsTrigger value="join">Join links</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
@@ -469,6 +484,7 @@ export function MrbAdmin() {
           <TabsContent value="people"><PeopleTab /></TabsContent>
           <TabsContent value="learners"><LearnersTab onMessage={message} /></TabsContent>
           <TabsContent value="tutors"><TutorsTab onMessage={message} /></TabsContent>
+          <TabsContent value="engagement"><EngagementDashboard embedded /></TabsContent>
           <TabsContent value="messages"><MessagesTab target={target} clearTarget={() => setTarget(null)} /></TabsContent>
           <TabsContent value="join"><JoinLinksTab /></TabsContent>
           <TabsContent value="settings"><SettingsTab /></TabsContent>

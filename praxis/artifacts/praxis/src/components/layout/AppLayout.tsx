@@ -201,8 +201,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // Program insights (/program) and an opened course (/courses/...) are partner-scoped when a super admin
   // is acting inside a partner (an active partner is selected): stay in the partner hub, don't bounce to
   // the platform shell.
-  const inPartnerContext = location.startsWith('/partner') || ((location.startsWith('/program') || location.startsWith('/courses')) && !!getActivePartnerId());
-  const isSuperPlatform = role === 'super_admin' && !inPartnerContext;
+  // MRB hub: there is one partner, so no platform shell and no "inside a partner" ribbon for admins.
+  const inPartnerContext = !isMrbHub && (location.startsWith('/partner') || ((location.startsWith('/program') || location.startsWith('/courses')) && !!getActivePartnerId()));
+  const isSuperPlatform = role === 'super_admin' && !inPartnerContext && !isMrbHub;
   const sidebarBg = isSuperPlatform ? SUPER_BG : SIDEBAR_BG;
   // A super admin has no partnerId of their own; the partner they are "acting as" is the persisted
   // active-partner selection, so the ribbon names the right partner.
@@ -552,7 +553,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {role === 'super_admin' && (
+        {/* Platform and partner switching. The MRB hub serves one partner, so it has no such strip. */}
+        {role === 'super_admin' && !isMrbHub && (
           <div className="px-4 py-2.5 flex flex-col gap-2 text-[11px] font-bold uppercase tracking-wide"
             style={{ color: '#ffffff', background: 'rgba(255,255,255,0.08)', borderBottom: `1px solid ${HAIRLINE}` }}>
             <div className="flex items-center gap-2 min-w-0">

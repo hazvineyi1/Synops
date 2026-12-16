@@ -29,6 +29,11 @@ const numOrNull = (v: unknown) => (v == null ? null : Math.round(Number(v) * 10)
 
 async function resolvePartner(req: any): Promise<string | null> {
   const role = req.dbUser?.role;
+  // MRB hub: one partner, MRB, for every admin.
+  if (hubMode() === "mrb") {
+    const [p] = await rows<{ id: string }>(sql`SELECT id FROM partners WHERE slug = 'the-mrb' LIMIT 1`);
+    if (p) return p.id;
+  }
   if (role === "super_admin") {
     if (typeof req.query.partnerId === "string" && req.query.partnerId) return req.query.partnerId;
     if (hubMode() === "mrb") {
@@ -43,7 +48,7 @@ async function resolvePartner(req: any): Promise<string | null> {
 }
 
 router.get("/practice/engagement", requireAuth, async (req: any, res) => {
-  if (!["super_admin", "partner_admin", "org_admin"].includes(req.dbUser?.role)) {
+  if (!["super_admin", "mrb_admin", "partner_admin", "org_admin"].includes(req.dbUser?.role)) {
     res.status(403).json({ error: "Forbidden" });
     return;
   }

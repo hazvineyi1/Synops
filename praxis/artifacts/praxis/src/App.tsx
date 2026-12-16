@@ -1,5 +1,5 @@
 import React from 'react';
-import { Switch, Route, Router as WouterRouter, Redirect } from 'wouter';
+import { Switch, Route, Router as WouterRouter, Redirect, useLocation } from 'wouter';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -166,6 +166,21 @@ const MRB_HUB_HIDDEN_PATHS = [
 
 const isHubAdminRole = (role?: string) => role === 'mrb_admin' || role === 'super_admin';
 
+/**
+ * MRB hub: the general Praxis platform and partner pages (Partner management, Accounts and Roles,
+ * organisations, reports, course authoring) are blocked for hub admins on the server, so they are dead
+ * ends there. Send admins who land on one (an old bookmark or link) to Hub administration instead.
+ */
+const HUB_ADMIN_DEAD_ENDS = ['/partner', '/admin', '/platform', '/organisations', '/org', '/reports', '/courses', '/funders', '/program'];
+function HubAdminRedirect() {
+  const { user } = useSession();
+  const [loc] = useLocation();
+  if (!isMrbHub || !isHubAdminRole(user?.role)) return null;
+  const dead = HUB_ADMIN_DEAD_ENDS.some((p) => loc === p || loc.startsWith(p + '/'));
+  if (!dead) return null;
+  return <Redirect to={loc.startsWith('/program') ? '/mrb-admin?tab=engagement' : '/mrb-admin'} />;
+}
+
 /** MRB hub: the administration page, for the MRB administrator and the platform owner only. */
 function MrbAdminGate() {
   const { user } = useSession();
@@ -273,6 +288,8 @@ function PublicRoute({
 
 function Routes() {
   return (
+    <>
+      <HubAdminRedirect />
       <Switch>
         <Route path="/" component={HomeRedirect} />
         {/* MRB hub at its own address: other Synops demos and partner landings are not part of this
@@ -415,6 +432,7 @@ function Routes() {
 
         <Route component={NotFound} />
       </Switch>
+    </>
   );
 }
 

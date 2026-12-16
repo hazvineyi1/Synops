@@ -329,7 +329,18 @@ export async function runPracticeDDL(): Promise<void> {
 }
 
 /** The partner a user belongs to: their own partnerId, else their organisation's partner. */
+// MRB hub: the database serves one partner, MRB. Every admin page there works on MRB without anyone
+// having to "enter" a partner first.
+let hubPartnerCache: string | null = null;
+async function hubPartnerId(): Promise<string | null> {
+  if (hubPartnerCache) return hubPartnerCache;
+  const r = await rows<{ id: string }>(sql`SELECT id FROM partners WHERE slug = 'the-mrb' LIMIT 1`);
+  hubPartnerCache = r[0]?.id ?? null;
+  return hubPartnerCache;
+}
+
 async function partnerOf(req: any): Promise<string | null> {
+  if (hubMode() === "mrb") { const hp = await hubPartnerId(); if (hp) return hp; }
   const u = req.dbUser;
   if (u?.partnerId) return u.partnerId;
   const r = await rows<{ partner_id: string }>(sql`
@@ -338,7 +349,7 @@ async function partnerOf(req: any): Promise<string | null> {
 }
 
 const isStaff = (req: any) =>
-  ["super_admin", "partner_admin", "org_admin", "coach", "instructional_designer"].includes(req.dbUser?.role);
+  ["super_admin", "mrb_admin", "partner_admin", "org_admin", "coach", "instructional_designer"].includes(req.dbUser?.role);
 
 // One-time schema bootstrap (super admin). Safe to re-run.
 router.post("/practice/_migrate", requireAuth, requireSuperAdmin, async (_req, res) => {
@@ -927,7 +938,7 @@ router.get("/practice/portfolio/:id", requireAuth, async (req, res) => {
   // Candidates are told this in the Hub. Review happens in MRB's portal, so no reviewer needs it here.
   if (hubMode() === "mrb") {
     const role = req.dbUser?.role;
-    if (role !== "super_admin" && role !== "partner_admin") { res.status(403).json({ error: "Forbidden" }); return; }
+    if (role !== "super_admin" && role !== "mrb_admin" && role !== "partner_admin") { res.status(403).json({ error: "Forbidden" }); return; }
     if (role === "partner_admin") {
       const pid = await partnerOf(req);
       const own = await rows(sql`SELECT 1 FROM candidate_credentials WHERE id = ${req.params.id} AND partner_id = ${pid} LIMIT 1`);
@@ -1064,6 +1075,7 @@ router.get("/practice/irr", requireAuth, async (req, res) => {
 // ── Framework for Advanced Leadership Practice ────────────────────────────────
 // Staff resolve the partner from ?partnerId= (super admin acting in a hub) or their own partner.
 async function staffPartner(req: any): Promise<string | null> {
+  if (hubMode() === "mrb") return partnerOf(req);
   if (typeof req.query.partnerId === "string" && req.query.partnerId && req.dbUser?.role === "super_admin") return req.query.partnerId;
   if (req.dbUser?.role === "super_admin" && !(await partnerOf(req))) {
     const [p] = await rows<{ id: string }>(sql`SELECT id FROM partners WHERE slug = 'zambian-leadership' LIMIT 1`);
@@ -1071,7 +1083,7 @@ async function staffPartner(req: any): Promise<string | null> {
   }
   return partnerOf(req);
 }
-const canAdminFramework = (req: any) => ["super_admin", "partner_admin"].includes(req.dbUser?.role);
+const canAdminFramework = (req: any) => ["super_admin", "mrb_admin", "partner_admin"].includes(req.dbUser?.role);
 /** A partner admin may only act on candidates and programmes in their own partner. */
 async function inAdminScope(req: any, candidateId: string | null, programmeId: string | null): Promise<boolean> {
   if (req.dbUser?.role === "super_admin") return true;

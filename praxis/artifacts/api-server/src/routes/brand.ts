@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { hubMode } from "../lib/hub";
 import { db } from "@workspace/db";
 import { brandThemesTable, partnersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
@@ -110,9 +111,14 @@ router.get("/brand/theme", requireAuth, async (req, res) => {
   // A super admin has no partnerId of their own, so their hub would always render the platform brand
   // ("Synops Praxis"). When they are acting inside a partner hub they pass ?partnerId=, so the whole
   // app (name, logo, colours, title) skins to THAT partner - the branded Enza hub reads "Enza", etc.
-  const override = user.role === "super_admin" && typeof req.query.partnerId === "string" && req.query.partnerId
+  let override = user.role === "super_admin" && typeof req.query.partnerId === "string" && req.query.partnerId
     ? req.query.partnerId
     : null;
+  // MRB hub: one partner, so the platform owner sees MRB's brand like everyone else there.
+  if (!override && !user.partnerId && hubMode() === "mrb") {
+    const p = await db.query.partnersTable.findFirst({ where: eq(partnersTable.slug, "the-mrb"), columns: { id: true } });
+    override = p?.id ?? null;
+  }
   const tenantId = override ?? user.partnerId ?? "platform";
   const isPartner = !!(override ?? user.partnerId);
   const theme = await getOrCreateTheme(tenantId, isPartner ? "partner" : "platform");
