@@ -201,8 +201,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // Program insights (/program) and an opened course (/courses/...) are partner-scoped when a super admin
   // is acting inside a partner (an active partner is selected): stay in the partner hub, don't bounce to
   // the platform shell.
-  const inPartnerContext = location.startsWith('/partner') || ((location.startsWith('/program') || location.startsWith('/courses')) && !!getActivePartnerId());
-  const isSuperPlatform = role === 'super_admin' && !inPartnerContext;
+  // MRB hub: there is one partner, so no platform shell and no "inside a partner" ribbon for admins.
+  const inPartnerContext = !isMrbHub && (location.startsWith('/partner') || ((location.startsWith('/program') || location.startsWith('/courses')) && !!getActivePartnerId()));
+  const isSuperPlatform = role === 'super_admin' && !inPartnerContext && !isMrbHub;
   const sidebarBg = isSuperPlatform ? SUPER_BG : SIDEBAR_BG;
   // A super admin has no partnerId of their own; the partner they are "acting as" is the persisted
   // active-partner selection, so the ribbon names the right partner.
@@ -275,7 +276,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       {
         items: [
           { label: t('nav.partnerOverview', 'Overview'), href: '/partner', icon: LayoutDashboard },
-          { label: t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
+          { label: isMrbHub ? 'Engagement' : t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
           { label: t('nav.organisations', 'Organisations'), href: '/partner/organisations', icon: Building },
           { label: t('nav.partnerCourses', 'Courses'), href: '/partner/courses', icon: BookOpen },
         ],
@@ -343,7 +344,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       return [{
         items: [
           { label: t('nav.overview'), href: '/dashboard', icon: LayoutDashboard },
-          { label: t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
+          { label: isMrbHub ? 'Engagement' : t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
           { label: t('nav.members'), href: '/org/members', icon: UserCog },
           { label: t('nav.coaching', 'Coaching'), href: '/coaching/sections', icon: Users },
           { label: t('nav.coachingHealth', 'Coaching health'), href: '/coaching/health', icon: TrendingUp },
@@ -351,7 +352,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           { label: t('nav.sessions', 'Sessions'), href: '/delivery', icon: CalendarDays },
           { label: t('nav.cases', 'Case studies'), href: '/cases', icon: Layers },
           { label: t('nav.activities', 'Activities'), href: '/activities', icon: Activity },
-          { label: t('nav.reports'), href: '/reports', icon: FileText },
+          // The Funder Evidence Report counts courses, which the MRB hub does not run.
+          ...(isMrbHub ? [] : [{ label: t('nav.reports'), href: '/reports', icon: FileText }]),
         ],
       }];
     }
@@ -396,7 +398,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         {
           heading: t('nav.groups.delivery', 'Delivery & Coaching'),
           items: [
-            { label: t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
+            { label: isMrbHub ? 'Engagement' : t('nav.programInsights', 'Program insights'), href: '/program', icon: TrendingUp },
             ...(isMrbHub ? [] : [{ label: t('nav.reviewQueue', 'Review queue'), href: '/practice/review', icon: ClipboardCheck }]),
             { label: t('nav.framework', 'Leadership framework'), href: '/practice/framework', icon: Network },
             { label: t('nav.tutors', 'Tutors'), href: '/practice/tutoring', icon: UserCheck },
@@ -413,7 +415,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           heading: t('nav.groups.platform', 'Platform'),
           items: [
             { label: t('nav.platformConsole', 'Platform Console'), href: '/platform', icon: ShieldCheck },
-            { label: t('nav.reports'), href: '/reports', icon: FileText },
+            // The Funder Evidence Report counts courses, which the MRB hub does not run.
+            ...(isMrbHub ? [] : [{ label: t('nav.reports'), href: '/reports', icon: FileText }]),
           ],
         },
         {
@@ -550,7 +553,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {role === 'super_admin' && (
+        {/* Platform and partner switching. The MRB hub serves one partner, so it has no such strip. */}
+        {role === 'super_admin' && !isMrbHub && (
           <div className="px-4 py-2.5 flex flex-col gap-2 text-[11px] font-bold uppercase tracking-wide"
             style={{ color: '#ffffff', background: 'rgba(255,255,255,0.08)', borderBottom: `1px solid ${HAIRLINE}` }}>
             <div className="flex items-center gap-2 min-w-0">

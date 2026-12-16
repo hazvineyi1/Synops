@@ -3,7 +3,8 @@ import { randomBytes } from "crypto";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic as rawAnthropic } from "@workspace/integrations-anthropic-ai";
+import { usageContext, recordAiUsage, recordActivity, ensureUsageTables } from "../lib/hubUsage";
 import { practiceCoachPersona } from "../lib/mrbCoach";
 import { PHENOMENA, EXCLUDED_FRAMEWORKS, phenomenonById, lensById, catalogueForMatcher } from "../lib/practiceLibrary";
 import { logAudit } from "../lib/audit";
@@ -28,6 +29,20 @@ import { hubMode } from "../lib/hub";
  */
 
 const router = Router();
+// Attribute every coach call to the person and credential it served, and count active days.
+router.use(usageContext);
+
+// Every coach call in this file goes through this wrapper, so its tokens and estimated cost are
+// recorded (see lib/hubUsage). The call itself is unchanged.
+const anthropic = {
+  messages: {
+    create: (async (params: Parameters<typeof rawAnthropic.messages.create>[0], opts?: Parameters<typeof rawAnthropic.messages.create>[1]) => {
+      const msg = await rawAnthropic.messages.create(params, opts);
+      void recordAiUsage(msg as Parameters<typeof recordAiUsage>[0], (params as { model?: string }).model);
+      return msg;
+    }) as typeof rawAnthropic.messages.create,
+  },
+};
 
 export const PRACTICE_DDL = `
 CREATE TABLE IF NOT EXISTS practice_credentials (
@@ -309,10 +324,23 @@ export async function runPracticeDDL(): Promise<void> {
       console.warn("[runPracticeDDL] skipped a statement:", (e?.message || e), "::", stmt.slice(0, 80));
     }
   }
+  // Usage and activity recording tables (lib/hubUsage).
+  await ensureUsageTables();
 }
 
 /** The partner a user belongs to: their own partnerId, else their organisation's partner. */
+// MRB hub: the database serves one partner, MRB. Every admin page there works on MRB without anyone
+// having to "enter" a partner first.
+let hubPartnerCache: string | null = null;
+async function hubPartnerId(): Promise<string | null> {
+  if (hubPartnerCache) return hubPartnerCache;
+  const r = await rows<{ id: string }>(sql`SELECT id FROM partners WHERE slug = 'the-mrb' LIMIT 1`);
+  hubPartnerCache = r[0]?.id ?? null;
+  return hubPartnerCache;
+}
+
 async function partnerOf(req: any): Promise<string | null> {
+  if (hubMode() === "mrb") { const hp = await hubPartnerId(); if (hp) return hp; }
   const u = req.dbUser;
   if (u?.partnerId) return u.partnerId;
   const r = await rows<{ partner_id: string }>(sql`
@@ -321,7 +349,7 @@ async function partnerOf(req: any): Promise<string | null> {
 }
 
 const isStaff = (req: any) =>
-  ["super_admin", "partner_admin", "org_admin", "coach", "instructional_designer"].includes(req.dbUser?.role);
+  ["super_admin", "mrb_admin", "partner_admin", "org_admin", "coach", "instructional_designer"].includes(req.dbUser?.role);
 
 // One-time schema bootstrap (super admin). Safe to re-run.
 router.post("/practice/_migrate", requireAuth, requireSuperAdmin, async (_req, res) => {
@@ -534,8 +562,21 @@ router.patch("/practice/me/credentials/:id", requireAuth, async (req, res) => {
       status = CASE WHEN ${start === true} AND status = 'chosen' THEN 'in_progress' ELSE status END,
       updated_at = now()
     WHERE id = ${req.params.id} AND candidate_id = ${uid}`);
-  const upd = await rows(sql`SELECT * FROM candidate_credentials WHERE id = ${req.params.id}`);
+  const upd = await rows<{ self_g1: boolean; self_g2: boolean; self_g3: boolean }>(sql`SELECT * FROM candidate_credentials WHERE id = ${req.params.id}`);
+  if ([selfG1, selfG2, selfG3].some((v) => v === true) && upd[0]?.self_g1 && upd[0]?.self_g2 && upd[0]?.self_g3) {
+    void recordActivity(uid, "self_check_complete", req.params.id);
+  }
   res.json(upd[0]);
+});
+
+// POST /practice/me/credentials/:id/copied -- the candidate copied their own reflections and evidence
+// to take into MRB's portal. Recorded so staff can see how many candidates reach that step.
+router.post("/practice/me/credentials/:id/copied", requireAuth, async (req, res) => {
+  const uid = req.userId!;
+  const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
+  if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
+  await recordActivity(uid, "copied_for_mrb", req.params.id);
+  res.json({ ok: true });
 });
 
 // ── Reflection entries (Gibbs, captured over time and in bits) ─────────────────
@@ -892,6 +933,18 @@ router.get("/practice/queue", requireAuth, async (req, res) => {
 // GET /practice/portfolio/:id -- full portfolio for a reviewer (reflections + evidence + gateway).
 router.get("/practice/portfolio/:id", requireAuth, async (req, res) => {
   if (!isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
+  // MRB hub: a candidate's reflections, evidence and coach conversation are open only to the Hub's
+  // administrators (support), never to tutors, and partner admins only within their own partner.
+  // Candidates are told this in the Hub. Review happens in MRB's portal, so no reviewer needs it here.
+  if (hubMode() === "mrb") {
+    const role = req.dbUser?.role;
+    if (role !== "super_admin" && role !== "mrb_admin" && role !== "partner_admin") { res.status(403).json({ error: "Forbidden" }); return; }
+    if (role === "partner_admin") {
+      const pid = await partnerOf(req);
+      const own = await rows(sql`SELECT 1 FROM candidate_credentials WHERE id = ${req.params.id} AND partner_id = ${pid} LIMIT 1`);
+      if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
+    }
+  }
   const head = await rows(sql`
     SELECT cc.*, pc.code, pc.title, pc.summary, pc.activity_brief, pc.gateway_guidance, pc.example_assignment,
       u.first_name, u.last_name, u.email
@@ -1022,6 +1075,7 @@ router.get("/practice/irr", requireAuth, async (req, res) => {
 // ── Framework for Advanced Leadership Practice ────────────────────────────────
 // Staff resolve the partner from ?partnerId= (super admin acting in a hub) or their own partner.
 async function staffPartner(req: any): Promise<string | null> {
+  if (hubMode() === "mrb") return partnerOf(req);
   if (typeof req.query.partnerId === "string" && req.query.partnerId && req.dbUser?.role === "super_admin") return req.query.partnerId;
   if (req.dbUser?.role === "super_admin" && !(await partnerOf(req))) {
     const [p] = await rows<{ id: string }>(sql`SELECT id FROM partners WHERE slug = 'zambian-leadership' LIMIT 1`);
@@ -1029,7 +1083,7 @@ async function staffPartner(req: any): Promise<string | null> {
   }
   return partnerOf(req);
 }
-const canAdminFramework = (req: any) => ["super_admin", "partner_admin"].includes(req.dbUser?.role);
+const canAdminFramework = (req: any) => ["super_admin", "mrb_admin", "partner_admin"].includes(req.dbUser?.role);
 /** A partner admin may only act on candidates and programmes in their own partner. */
 async function inAdminScope(req: any, candidateId: string | null, programmeId: string | null): Promise<boolean> {
   if (req.dbUser?.role === "super_admin") return true;
@@ -1928,6 +1982,7 @@ router.post("/practice/name/select", requireAuth, async (req, res) => {
   const lens = ph ? lensById(ph.id, String(lensId)) : undefined;
   if (!ph || !lens) { res.status(400).json({ error: "Unknown phenomenon or lens" }); return; }
   await saveCoachMsg(candidateCredentialId, "learner", `Phenomenon: ${ph.label}\nLens chosen: ${lens.name} (${lens.origin})`, "lens");
+  void recordActivity(uid, "phenomenon_named", candidateCredentialId, ph.label);
   res.json({ ok: true });
 });
 

@@ -4,6 +4,7 @@ import { useLocation } from 'wouter';
 import { apiFetch } from '@/lib/api';
 import { useSession } from '@/context/SessionContext';
 import { getActivePartnerId } from '@/lib/partnerHubData';
+import { isMrbHub } from '@/lib/hub';
 import { PageHeader } from '@/components/PageHeader';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -67,7 +68,8 @@ export function PracticeFramework() {
         title="Leadership framework"
         icon={Network}
         subtitle="The Framework for Advanced Leadership Practice: 12 Core Competencies, the credentials that develop them, and the practice areas each programme offers."
-        action={isSuper ? (
+        // The MRB hub loads the framework itself at every start-up, so it has no load button.
+        action={isSuper && !isMrbHub ? (
           <Button size="sm" variant="outline" disabled={seed.isPending} onClick={() => seed.mutate()}>
             {seed.isPending ? 'Loading...' : empty ? 'Load framework v2.1' : 'Refresh framework v2.1'}
           </Button>
@@ -81,7 +83,7 @@ export function PracticeFramework() {
           {data.needsMigration
             ? 'The framework tables are not set up on this database yet. A super admin can load the framework, which also runs the setup.'
             : 'No framework has been loaded for this partner yet.'}
-          {isSuper && ' Use "Load framework v2.1" above.'}
+          {isSuper && !isMrbHub && ' Use "Load framework v2.1" above.'}
         </Card>
       ) : (
         <>
