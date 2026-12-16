@@ -13,8 +13,11 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
-  ArrowLeft, Send, Plus, Trash2, CheckCircle2, Lock, BookOpen, Lightbulb, Paperclip, Link2, Loader2, Upload, Download, CloudOff, RefreshCw, Clock, Target, Zap, Check, Trophy, Copy, ShieldCheck, Users, X,
+  ArrowLeft, Send, Plus, Trash2, CheckCircle2, Lock, BookOpen, Lightbulb, Paperclip, Link2, Loader2, Upload, Download, CloudOff, RefreshCw, Clock, Target, Zap, Check, Trophy, Copy, ShieldCheck, Users, X, ExternalLink,
 } from 'lucide-react';
+
+// Where candidates upload their portfolio. Submission and review happen in MRB's own portal.
+const MRB_PORTAL_URL = 'https://learningjourney.themrb.org.uk/auth';
 
 /** Offline capture: pending queue + connection status, flushed automatically when back online. */
 function useOffline(ccId: string, onSynced: () => void) {
@@ -1048,6 +1051,9 @@ function MrbHandover({ title, reflections, evidence }: { title: string; reflecti
         <div>3. Your learning from practice is shown</div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
+        <Button asChild size="sm" className="gap-1.5 rounded-none">
+          <a href={MRB_PORTAL_URL} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open MRB&apos;s portal to upload</a>
+        </Button>
         <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy my reflections and evidence'}</Button>
         <span className="text-xs text-muted-foreground">{empty ? 'Nothing to copy yet.' : 'Paste them into MRB\'s portal and shape them into your submission.'}</span>
       </div>
