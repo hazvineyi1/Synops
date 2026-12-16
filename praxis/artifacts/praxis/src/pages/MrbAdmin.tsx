@@ -78,7 +78,7 @@ function OverviewTab({ go }: { go: (t: string) => void }) {
 }
 
 // ── People ──────────────────────────────────────────────────────────────────────────────────────
-function PeopleTab() {
+function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin';
   const qc = useQueryClient();
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
@@ -123,7 +123,7 @@ function PeopleTab() {
           <Input placeholder="First name" value={add.firstName} onChange={(e) => setAdd({ ...add, firstName: e.target.value })} />
           <Input placeholder="Last name" value={add.lastName} onChange={(e) => setAdd({ ...add, lastName: e.target.value })} />
           <select className="border rounded-none px-2 text-sm bg-background" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}>
-            <option value="learner">Learner</option><option value="coach">Tutor</option>
+            <option value="learner">Learner</option><option value="coach">Tutor</option>{isOwner && <option value="mrb_admin">Administrator</option>}
           </select>
         </div>
         <div className="flex items-center gap-3">
