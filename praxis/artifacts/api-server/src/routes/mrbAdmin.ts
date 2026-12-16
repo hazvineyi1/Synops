@@ -244,21 +244,30 @@ router.get("/mrb-admin/overview", ...adminChain, async (_req, res) => {
 
 router.get("/mrb-admin/people", ...adminChain, async (req, res) => {
   const scope = await hubScope();
-  if (!scope) { res.json([]); return; }
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
   const role = String(req.query.role ?? "");
   const status = String(req.query.status ?? "");
   const q = String(req.query.q ?? "").trim().toLowerCase();
+  if ((role && !["learner", "coach", "mrb_admin"].includes(role)) ||
+      (status && !["pending", "invited", "active", "suspended"].includes(status))) {
+    res.status(400).json({ error: "Choose a valid role and status." });
+    return;
+  }
   const list = await rows(sql`
     SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.status, u.last_login_at, u.created_at,
       (SELECT string_agg(coalesce(t.first_name || ' ' || t.last_name, t.email), ', ')
          FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = u.id) AS tutors
     FROM users u
     WHERE u.partner_id = ${scope.partnerId} AND u.role IN ('learner','coach','mrb_admin')
-      AND (${role} = '' OR u.role = ${role})
-      AND (${status} = '' OR u.status = ${status})
+      ${role ? sql`AND u.role = ${role}` : sql.empty()}
+      ${status ? sql`AND u.status = ${status}` : sql.empty()}
       AND (${q} = '' OR lower(u.email) LIKE ${"%" + q + "%"} OR lower(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')) LIKE ${"%" + q + "%"})
     ORDER BY (u.status = 'pending') DESC, u.created_at DESC
-    LIMIT 500`).catch(() => []);
+    LIMIT 500`).catch((err) => {
+      req.log?.error({ err }, "MRB People roster query failed");
+      return null;
+    });
+  if (!list) { res.status(503).json({ error: "Could not load People. Please try again." }); return; }
   res.json(list.map((u: any) => ({
     id: u.id, email: u.email, firstName: u.first_name, lastName: u.last_name, role: u.role,
     status: u.status, lastLoginAt: u.last_login_at, createdAt: u.created_at, tutors: u.tutors ?? null,
@@ -476,8 +485,10 @@ function safeHubLink(v: unknown): string | null {
   return /^\/(?!\/)[A-Za-z0-9/_\-?=&.#%]*$/.test(s) ? s : null;
 }
 
-router.post("/mrb-admin/messages", ...adminChain, async (req, res) => {
-  await ensureTables();
+const AUDIENCES = ["one", "all_tutors", "inactive_learners", "tutees_of"] as const;
+type Audience = (typeof AUDIENCES)[number];
+
+async function handleMessage(req: Request, res: Response, previewOnly: boolean) {
   const scope = await hubScope();
   if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
   const audience = String(req.body?.audience ?? "") as Audience;
@@ -489,31 +500,34 @@ router.post("/mrb-admin/messages", ...adminChain, async (req, res) => {
   const link = safeHubLink(req.body?.link);
   if (!AUDIENCES.includes(audience)) { res.status(400).json({ error: "Choose who the message is for." }); return; }
   if (!subject || !body) { res.status(400).json({ error: "Write a subject and a message." }); return; }
-  if (req.body?.link && !link) { res.status(400).json({ error: "A link must be a page inside the hub, such as /practice." }); return; }
+  if (req.body?.link && !link) { res.status(400).json({ error: "A link must be a page inside the Hub." }); return; }
   if ((audience === "one" || audience === "tutees_of") && !targetId) { res.status(400).json({ error: "Choose a person." }); return; }
 
   const pid = scope.partnerId;
-  let recipients: { id: string; email: string; firstName: string | null }[] = [];
   const base = sql`SELECT u.id, u.email, u.first_name AS "firstName" FROM users u WHERE u.partner_id = ${pid} AND u.status = 'active'`;
-  if (audience === "one") {
-    recipients = await rows(sql`${base} AND u.id = ${targetId} AND u.role IN ('learner','coach')`);
-  } else if (audience === "all_learners") {
-    recipients = await rows(sql`${base} AND u.role = 'learner'`);
-  } else if (audience === "all_tutors") {
-    recipients = await rows(sql`${base} AND u.role = 'coach'`);
-  } else if (audience === "inactive_learners") {
-    recipients = await rows(sql`${base} AND u.role = 'learner' AND (u.last_login_at IS NULL OR u.last_login_at < now() - interval '14 days')`);
-  } else {
-    recipients = await rows(sql`${base} AND u.role = 'learner' AND EXISTS (SELECT 1 FROM tutor_assignments ta WHERE ta.candidate_id = u.id AND ta.tutor_id = ${targetId})`);
+  const filter = audience === "one" ? sql`AND u.id = ${targetId} AND u.role IN ('learner','coach')`
+    : audience === "all_tutors" ? sql`AND u.role = 'coach'`
+    : audience === "inactive_learners" ? sql`AND u.role = 'learner' AND (u.last_login_at IS NULL OR u.last_login_at < now() - interval '14 days')`
+    : sql`AND u.role = 'learner' AND EXISTS (SELECT 1 FROM tutor_assignments ta WHERE ta.candidate_id = u.id AND ta.tutor_id = ${targetId})`;
+  const recipients = await rows<{ id: string; email: string; firstName: string | null }>(sql`${base} ${filter}`);
+  const emailAvailable = alsoEmail && emailEnabled();
+  const previewKey = sha256(JSON.stringify([
+    pid, req.userId, audience, targetId, kind, subject, body, link, alsoEmail, emailAvailable,
+    recipients.map((r) => JSON.stringify([r.id, emailAvailable ? r.email : null])).sort(),
+  ]));
+  if (previewOnly) { res.json({ count: recipients.length, emailAvailable, previewKey, subject, body, link }); return; }
+  if (!recipients.length) { res.status(404).json({ error: "No one matches that audience right now. Refresh the preview." }); return; }
+  if (alsoEmail && !emailAvailable) { res.status(409).json({ error: "Email is unavailable. Turn off email and refresh the preview." }); return; }
+  if (req.body?.previewKey !== previewKey) {
+    res.status(409).json({ error: "The message or audience changed. Refresh the preview before sending." });
+    return;
   }
-  if (!recipients.length) { res.status(404).json({ error: "No one matches that audience right now." }); return; }
-
+  await ensureTables();
   await db.insert(notificationsTable).values(recipients.map((r) => ({
     userId: r.id, type: "system" as const, title: subject, body, link, actorId: req.userId!,
   })));
-
   let emailed = 0;
-  if (alsoEmail && emailEnabled()) {
+  if (emailAvailable) {
     for (const r of recipients) {
       const safe = body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
       const ok = await sendEmail({ to: r.email, subject, html: `<p>${r.firstName ? `Hello ${r.firstName.replace(/</g, "")},` : "Hello,"}</p><p>${safe}</p>`, text: body }).catch(() => ({ ok: false }));
@@ -524,7 +538,10 @@ router.post("/mrb-admin/messages", ...adminChain, async (req, res) => {
     VALUES (${pid}, ${req.userId!}, ${kind}, ${audience}, ${targetId}, ${subject}, ${body}, ${link}, ${recipients.length}, ${emailed})`);
   await logAudit(req, "mrb.message_send", "message", null, { audience, kind, recipients: recipients.length });
   res.status(201).json({ sent: recipients.length, emailed });
-});
+}
+
+router.post("/mrb-admin/messages/preview", ...adminChain, (req, res) => handleMessage(req, res, true));
+router.post("/mrb-admin/messages", ...adminChain, (req, res) => handleMessage(req, res, false));
 
 router.get("/mrb-admin/messages", ...adminChain, async (_req, res) => {
   await ensureTables();
