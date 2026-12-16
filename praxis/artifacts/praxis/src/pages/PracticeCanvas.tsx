@@ -822,7 +822,10 @@ function EvidencePanel({ id, evidence, readOnly, onChange, off, showList = true 
       if (fileRef.current) fileRef.current.value = '';
     } catch (e: any) {
       setErr(e?.message ?? 'Could not upload that file.');
-    } finally { setUploading(false); }
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
+      setUploading(false);
+    }
   };
 
   return (
@@ -882,7 +885,8 @@ function EvidencePanel({ id, evidence, readOnly, onChange, off, showList = true 
               <Button size="sm" variant="outline" className="gap-1.5 rounded-none" disabled={uploading} onClick={() => fileRef.current?.click()}>
                 {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {uploading ? 'Uploading...' : 'Choose a file'}
               </Button>
-              {err && <p className="text-xs text-rose-600 mt-1.5">{err}</p>}
+              {isMrbHub && <p className="text-xs text-muted-foreground mt-1.5">Upload a file up to 5 MB. Do not include information that identifies another person.</p>}
+              {err && <p role="alert" className="text-xs text-rose-600 mt-1.5">{err} {isMrbHub && 'Choose the same file to try again.'}</p>}
             </div>
           )}
           {kind !== 'file' && (
@@ -1025,38 +1029,63 @@ function ExemplarShare({ id }: { id: string }) {
  */
 function MrbHandover({ title, reflections, evidence }: { title: string; reflections: Reflection[]; evidence: Evidence[] }) {
   const [copied, setCopied] = useState(false);
+  const [showText, setShowText] = useState(false);
+  const files = evidence.filter((item) => item.kind === 'file');
   const text = () => {
     const lines: string[] = [title, ''];
     if (reflections.length) {
       lines.push('Reflections');
-      for (const r of reflections) lines.push(`${stageLabel(r.stage)} (${new Date(r.created_at).toLocaleDateString()}): ${r.content}`);
+      for (const r of reflections) lines.push(stageLabel(r.stage) + ' (' + new Date(r.created_at).toLocaleDateString() + '): ' + r.content);
       lines.push('');
     }
     if (evidence.length) {
       lines.push('Evidence');
-      for (const e of evidence) lines.push(`- ${[e.title, e.body, e.url].filter(Boolean).join(' | ')}`);
+      for (const e of evidence) {
+        lines.push('- ' + (e.kind === 'file' ? (e.title || 'File') + ' (attach separately)' : [e.title, e.body, e.url].filter(Boolean).join(' | ')));
+      }
     }
     return lines.join('\n');
   };
-  const copy = async () => { try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { /* clipboard blocked */ } };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); }
+    catch { setCopied(false); setShowText(true); }
+  };
   const empty = reflections.length === 0 && evidence.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
-      <div className="ed-overline text-muted-foreground">Taking it to MRB</div>
-      <p className="text-sm">When your portfolio is ready, you submit it through MRB&apos;s own portal. Submission and review happen there, not in this hub.</p>
+      <h2 className="ed-overline text-muted-foreground">Taking it to MRB</h2>
+      <p className="text-sm">Submit your portfolio through MRB&apos;s own portal. Submission and review happen there, not in this Hub.</p>
       <div className="text-sm space-y-1.5">
         <div className="text-xs font-medium text-muted-foreground">Check your work against MRB&apos;s three gateways</div>
-        <div>1. A relevant activity from your practice</div>
-        <div>2. Your personal contribution is clear</div>
-        <div>3. Your learning from practice is shown</div>
+        <ol className="list-decimal pl-5">
+          <li>A relevant activity from your practice</li>
+          <li>Your personal contribution is clear</li>
+          <li>Your learning from practice is shown</li>
+        </ol>
       </div>
+      <ol className="list-decimal pl-5 space-y-1 text-sm">
+        <li>Copy your portfolio text and paste it into MRB&apos;s portal.</li>
+        <li>Download each evidence file and attach it separately in the portal. Copying text does not transfer your files.</li>
+      </ol>
+      {files.length > 0 && <ul className="space-y-1 text-sm">
+        {files.map((e) => <li key={e.id} className="break-words">
+          {e.url?.startsWith('/api/practice/evidence/')
+            ? <a href={e.url} className="underline text-primary">Download {e.title || 'evidence file'}</a>
+            : <span>{e.title || 'Evidence file'}: Use your original copy, or contact Hub support for help recovering it.</span>}
+        </li>)}
+      </ul>}
       <div className="flex flex-wrap items-center gap-3">
         <Button asChild size="sm" className="gap-1.5 rounded-none">
-          <a href={MRB_PORTAL_URL} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open MRB&apos;s portal to upload</a>
+          <a href={MRB_PORTAL_URL} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open MRB&apos;s portal <span className="sr-only">(new tab)</span></a>
         </Button>
-        <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy my reflections and evidence'}</Button>
-        <span className="text-xs text-muted-foreground">{empty ? 'Nothing to copy yet.' : 'Paste them into MRB\'s portal and shape them into your submission.'}</span>
+        <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> Copy portfolio text</Button>
+        <Button size="sm" variant="outline" disabled={empty} aria-expanded={showText} onClick={() => setShowText((shown) => !shown)}>{showText ? 'Hide portfolio text' : 'Show text to copy manually'}</Button>
       </div>
+      {copied && <p role="status" className="text-sm">Portfolio text copied.</p>}
+      {empty && <p className="text-xs text-muted-foreground">Nothing to copy yet.</p>}
+      {showText && <label className="block text-sm">Portfolio text. Select it to copy manually.
+        <textarea className="block w-full border p-2" rows={6} value={text()} readOnly />
+      </label>}
     </Card>
   );
 }
