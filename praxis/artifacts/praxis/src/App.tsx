@@ -111,6 +111,8 @@ import { PracticeReview } from '@/pages/PracticeReview';
 import { PracticeCredentialEdit } from '@/pages/PracticeCredentialEdit';
 import { PracticeFramework } from '@/pages/PracticeFramework';
 import { PracticeTutoring } from '@/pages/PracticeTutoring';
+import { MrbAdmin } from '@/pages/MrbAdmin';
+import { MrbJoin } from '@/pages/MrbJoin';
 
 // Layout
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -161,6 +163,22 @@ const MRB_HUB_HIDDEN_PATHS = [
   '/demos/pej', '/demos/educator', '/demos/pej-practice', '/demos/pej-evd-01', '/demos/pej-evd-02',
 ];
 
+const isHubAdminRole = (role?: string) => role === 'mrb_admin' || role === 'super_admin';
+
+/** MRB hub: the administration page, for the MRB administrator and the platform owner only. */
+function MrbAdminGate() {
+  const { user } = useSession();
+  if (!isMrbHub || !isHubAdminRole(user?.role)) return <Redirect to="/" />;
+  return <MrbAdmin />;
+}
+
+/** MRB hub: administrators have no platform dashboard, their home is the hub administration page. */
+function DashboardGate(props: any) {
+  const { user } = useSession();
+  if (isMrbHub && isHubAdminRole(user?.role)) return <Redirect to="/mrb-admin" />;
+  return <Dashboard {...props} />;
+}
+
 function HomeRedirect() {
   const { user, isSignedIn, loading } = useSession();
   if (loading) return <SessionGate />;
@@ -170,6 +188,7 @@ function HomeRedirect() {
     // MRB hub: tutors (role coach) start at their candidates, candidates at their credentials. Review
     // happens in MRB's own portal, not the hub. Admins keep the dashboard and their management tools.
     if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/tutoring" />;
+    if (isMrbHub && isHubAdminRole(user?.role)) return <Redirect to="/mrb-admin" />;
     return <Redirect to={user?.role === 'learner' ? '/practice' : '/dashboard'} />;
   }
   // MRB hub at its own address: the root is the MRB Practice Hub front door, with sign-in.
@@ -276,7 +295,7 @@ function Routes() {
         <PublicRoute path="/status" component={PublicStatus} />
         <PublicRoute path="/privacy" component={Privacy} />
         <PublicRoute path="/terms" component={Terms} />
-        <PublicRoute path="/join/:code" component={JoinCohort} />
+        <PublicRoute path="/join/:code" component={isMrbHub ? MrbJoin : JoinCohort} />
         {/* A witness confirms a candidate's real-world leadership event via magic link. No login. */}
         <PublicRoute path="/attest/:token" component={AttestPage} />
         {/* Public credential verification, the shareable proof an employer or registry can check. */}
@@ -309,7 +328,8 @@ function Routes() {
         <PublicRoute path="/demos/pej-evd-02" component={DemoPEJ2} />
 
         {/* App layout routes */}
-        <ProtectedRoute path="/dashboard" component={Dashboard} />
+        <ProtectedRoute path="/mrb-admin" component={MrbAdminGate} />
+        <ProtectedRoute path="/dashboard" component={DashboardGate} />
         <ProtectedRoute path="/privacy/data" component={DataPrivacy} />
         <ProtectedRoute path="/admin/data-requests" component={AdminDataRequests} />
         <ProtectedRoute path="/admin/cleanup" component={EnvironmentCleanup} />

@@ -219,6 +219,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const brandLogo = isSuperPlatform ? null : tenantBrandLogo;
 
   const getNavGroups = (): NavGroup[] => {
+    // MRB hub: the MRB administrator and the platform owner see the hub only. The server enforces the
+    // same limit on every request (lib/hubLockdown), so this menu is not the only protection.
+    if (isMrbHub && (role === 'mrb_admin' || role === 'super_admin')) {
+      return [{
+        items: [
+          { label: 'Hub administration', href: '/mrb-admin', icon: LayoutDashboard },
+          { label: t('nav.framework', 'Leadership framework'), href: '/practice/framework', icon: Network },
+        ],
+      }];
+    }
+
     // Learner preview ("View as"): while previewing a learner's experience we must NOT show the
     // full Partner Admin nav (Financial Hub, Funders, Audit, etc.), that misrepresents "this is
     // what they see" and is a trust concern. Collapse to a single clear exit back to the org.
