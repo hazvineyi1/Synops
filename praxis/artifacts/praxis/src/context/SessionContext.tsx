@@ -1,3 +1,4 @@
+import { isMrbHub } from '@/lib/hub';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { API } from "@/lib/api";
 
@@ -154,10 +155,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     // Restores the admin's own session from the praxis_impersonator cookie (server-side),
     // then a FULL reload so every cached query resets to the restored admin identity. This
     // must NOT be signOut, that would revoke the session and drop the admin at /sign-in.
-    await fetch(`${API}/platform/stop-impersonating`, { method: "POST", credentials: "include" }).catch(
+    // In the MRB hub the way back goes through the hub's own endpoint (the hub lock-down keeps /platform closed).
+    await fetch(`${API}${isMrbHub ? "/mrb-admin/view-as-stop" : "/platform/stop-impersonating"}`, { method: "POST", credentials: "include" }).catch(
       () => {},
     );
-    window.location.href = "/dashboard";
+    window.location.href = isMrbHub ? "/" : "/dashboard";
   }, []);
 
   const signOut = useCallback(async () => {

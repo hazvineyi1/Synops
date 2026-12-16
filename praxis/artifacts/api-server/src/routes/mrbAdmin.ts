@@ -2,7 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { db } from "@workspace/db";
 import {
   usersTable, partnersTable, organisationsTable, notificationsTable,
-  passwordResetsTable, authSessionsTable,
+  passwordResetsTable, authSessionsTable, loginEventsTable,
 } from "@workspace/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
@@ -108,6 +108,60 @@ function personOut(u: any) {
     role: u.role, status: u.status, lastLoginAt: u.lastLoginAt ?? null, createdAt: u.createdAt ?? null,
   };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// VIEW AS (platform owner only): see the hub exactly as an MRB admin, tutor or learner sees it.
+// Uses the same short-lived impersonation session as the platform console (the real admin's own
+// session is parked in a cookie, every request is attributed to the real admin, one hour limit).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+const IMPERSONATOR_COOKIE = "praxis_impersonator";
+const VIEW_AS_ROLES = [ROLE.MRB_ADMIN, ROLE.COACH, ROLE.LEARNER] as string[];
+
+router.get("/mrb-admin/view-as/options", hubOnly, requireAuth, async (req, res) => {
+  if (req.dbUser?.role !== ROLE.SUPER_ADMIN || req.impersonatorId) { res.status(403).json({ error: "Forbidden" }); return; }
+  const scope = await hubScope();
+  if (!scope) { res.json({ mrb_admin: [], coach: [], learner: [] }); return; }
+  const people = await rows(sql`SELECT id, email, first_name AS "firstName", last_name AS "lastName", role
+    FROM users WHERE partner_id = ${scope.partnerId} AND status = 'active' AND role IN ('mrb_admin','coach','learner')
+    ORDER BY role, first_name, email LIMIT 300`);
+  const out: Record<string, any[]> = { mrb_admin: [], coach: [], learner: [] };
+  for (const p of people) out[p.role]?.push(p);
+  res.json(out);
+});
+
+router.post("/mrb-admin/view-as/:id", hubOnly, requireAuth, async (req, res) => {
+  if (req.dbUser?.role !== ROLE.SUPER_ADMIN || req.impersonatorId) { res.status(403).json({ error: "Forbidden" }); return; }
+  const scope = await hubScope();
+  if (!scope) { res.status(404).json({ error: "MRB tenant not found." }); return; }
+  const [target] = await db.select().from(usersTable)
+    .where(and(eq(usersTable.id, String(req.params.id)), eq(usersTable.partnerId, scope.partnerId))).limit(1);
+  if (!target || !VIEW_AS_ROLES.includes(target.role) || target.status !== "active") {
+    res.status(404).json({ error: "That person is not an active MRB administrator, tutor or learner." }); return;
+  }
+  const adminToken = req.cookies?.[SESSION_COOKIE];
+  const token = newSessionToken();
+  await db.insert(authSessionsTable).values({
+    token, userId: target.id, impersonatorId: req.userId!,
+    ipAddress: clientIp(req as any), userAgent: (req.headers["user-agent"] as string) ?? null,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  });
+  await db.insert(loginEventsTable).values({ userId: target.id, email: target.email, outcome: "impersonated", ipAddress: clientIp(req as any), impersonatorId: req.userId! });
+  await logAudit(req, "user.impersonate", "user", target.id, { email: target.email, via: "mrb_hub_view_as", role: target.role });
+  if (adminToken) res.cookie(IMPERSONATOR_COOKIE, adminToken, cookieOptions(60 * 60 * 1000));
+  res.cookie(SESSION_COOKIE, token, cookieOptions(60 * 60 * 1000));
+  res.json({ ok: true });
+});
+
+/** Back to the platform owner. Open to any signed-in user because, while viewing as someone, the caller IS them. */
+router.post("/mrb-admin/view-as-stop", hubOnly, requireAuth, async (req, res) => {
+  const adminToken = req.cookies?.[IMPERSONATOR_COOKIE];
+  if (!adminToken) { res.status(400).json({ error: "You are not viewing as anyone." }); return; }
+  const current = req.cookies?.[SESSION_COOKIE];
+  if (current) await db.update(authSessionsTable).set({ revokedAt: new Date() }).where(eq(authSessionsTable.token, current));
+  res.cookie(SESSION_COOKIE, adminToken, cookieOptions());
+  res.clearCookie(IMPERSONATOR_COOKIE, { path: "/", sameSite: "lax" });
+  res.json({ ok: true });
+});
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 // PUBLIC: join links (a learner or tutor opens /join/:code and signs up).
@@ -238,7 +292,8 @@ router.post("/mrb-admin/people", ...adminChain, async (req, res) => {
   res.status(201).json({ ...personOut(created), link, expiresAt, emailed });
 });
 
-async function inHub(id: string) {
+async function inHub(rawId: string | string[]) {
+  const id = String(rawId);
   const scope = await hubScope();
   if (!scope) return null;
   const [u] = await db.select().from(usersTable)

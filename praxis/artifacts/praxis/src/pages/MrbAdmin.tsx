@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
+import { useSession } from '@/context/SessionContext';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -409,7 +410,40 @@ function SettingsTab() {
   );
 }
 
+// ── View as (platform owner only) ───────────────────────────────────────────────────────────────
+function ViewAsPanel() {
+  const { data } = useQuery({ queryKey: ['mrb-viewas'], queryFn: () => apiFetch<Record<string, { id: string; email: string; firstName: string | null; lastName: string | null }[]>>('/mrb-admin/view-as/options') });
+  const [err, setErr] = useState<string | null>(null);
+  const go = useMutation({
+    mutationFn: (id: string) => apiFetch('/mrb-admin/view-as/' + id, { method: 'POST' }),
+    onSuccess: () => { window.location.href = '/'; },
+    onError: (e) => setErr(errText(e)),
+  });
+  const groups: [string, string][] = [['mrb_admin', 'MRB administrator'], ['coach', 'Tutor'], ['learner', 'Learner']];
+  return (
+    <Card className="rounded-none p-4 space-y-3">
+      <div className="text-sm font-medium">View the hub as someone else</div>
+      <p className="text-sm text-muted-foreground">You see exactly what that person sees. Your own session is kept safe, a banner shows who you are viewing as, the view ends after one hour, and the visit is recorded in the audit log. Passwords cannot be changed while viewing.</p>
+      <div className="grid md:grid-cols-3 gap-3">
+        {groups.map(([role, label]) => {
+          const list = data?.[role] ?? [];
+          return (
+            <label key={role} className="text-xs text-muted-foreground block">{label}
+              <select className="mt-1 w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value="" disabled={go.isPending || list.length === 0} onChange={(e) => { if (e.target.value) go.mutate(e.target.value); }}>
+                <option value="">{list.length === 0 ? `No active ${label.toLowerCase()} accounts yet` : `View as a ${label.toLowerCase()}...`}</option>
+                {list.map((p) => <option key={p.id} value={p.id}>{name({ ...p, firstName: p.firstName, lastName: p.lastName })}</option>)}
+              </select>
+            </label>
+          );
+        })}
+      </div>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+    </Card>
+  );
+}
+
 export function MrbAdmin() {
+  const { user } = useSession();
   const [tab, setTab] = useState('overview');
   const [target, setTarget] = useState<{ id: string; label: string } | null>(null);
   const message = (id: string, label: string) => { setTarget({ id, label }); setTab('messages'); };
@@ -419,6 +453,7 @@ export function MrbAdmin() {
         <div className="ed-overline text-muted-foreground">The Manchester Review Board</div>
         <h1 className="text-2xl font-semibold">Hub administration</h1>
       </div>
+      {user?.role === 'super_admin' && <ViewAsPanel />}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="overview">Overview</TabsTrigger>
