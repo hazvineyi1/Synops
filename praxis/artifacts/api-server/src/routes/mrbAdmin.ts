@@ -475,9 +475,6 @@ router.get("/mrb-admin/tutors", ...adminChain, async (_req, res) => {
 // Messages: one learner, a group, a nudge, or a redirect. Delivered in the hub (and by email if asked).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-const AUDIENCES = ["one", "all_learners", "all_tutors", "inactive_learners", "tutees_of"] as const;
-type Audience = (typeof AUDIENCES)[number];
-
 /** Only links inside the hub are allowed, so a message can never send people to an outside site. */
 function safeHubLink(v: unknown): string | null {
   const s = String(v ?? "").trim();
