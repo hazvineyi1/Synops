@@ -87,7 +87,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
   const [add, setAdd] = useState({ email: '', firstName: '', lastName: '', role: 'learner' });
   const [lastLink, setLastLink] = useState<{ email: string; link: string; emailed: boolean } | null>(null);
   const qs = new URLSearchParams({ role, status, q }).toString();
-  const { data = [], isLoading } = useQuery({ queryKey: ['mrb-people', qs], queryFn: () => apiFetch<Person[]>(`/mrb-admin/people?${qs}`) });
+  const { data = [], isLoading, isError, refetch } = useQuery({ queryKey: ['mrb-people', qs], queryFn: () => apiFetch<Person[]>(`/mrb-admin/people?${qs}`) });
   const tutorList = useQuery({ queryKey: ['mrb-people', 'tutors'], queryFn: () => apiFetch<Person[]>('/mrb-admin/people?role=coach&status=active') });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['mrb-people'] }); qc.invalidateQueries({ queryKey: ['mrb-overview'] }); qc.invalidateQueries({ queryKey: ['mrb-learners'] }); };
 
@@ -153,7 +153,8 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
           <thead className="text-left text-xs text-muted-foreground"><tr><th className="p-3">Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Tutor</th><th className="text-right pr-3">Actions</th></tr></thead>
           <tbody>
             {isLoading && <tr><td className="p-3" colSpan={6}><Loader2 className="h-4 w-4 animate-spin" /></td></tr>}
-            {!isLoading && data.length === 0 && <tr><td className="p-3 text-muted-foreground" colSpan={6}>No one matches.</td></tr>}
+            {isError && <tr><td className="p-3" colSpan={6}><span role="alert">Could not load People.</span> <Button size="sm" variant="outline" onClick={() => void refetch()}>Try again</Button></td></tr>}
+            {!isError && !isLoading && data.length === 0 && <tr><td className="p-3 text-muted-foreground" colSpan={6}>No one matches.</td></tr>}
             {data.map((p) => (
               <tr key={p.id} className="border-t align-top">
                 <td className="p-3"><div className="font-medium">{name(p)}</div><div className="text-xs text-muted-foreground">{p.email}</div></td>
@@ -277,17 +278,29 @@ function MessagesTab({ target, clearTarget }: { target: { id: string; label: str
   const qc = useQueryClient();
   const tutors = useQuery({ queryKey: ['mrb-tutors'], queryFn: () => apiFetch<TutorRow[]>('/mrb-admin/tutors') });
   const history = useQuery({ queryKey: ['mrb-messages'], queryFn: () => apiFetch<Msg[]>('/mrb-admin/messages') });
-  const [form, setForm] = useState({ audience: 'all_learners', kind: 'message', subject: '', body: '', link: '', targetId: '', alsoEmail: false });
+  const emptyForm = { audience: '', kind: 'message', subject: '', body: '', link: '', targetId: '', alsoEmail: false };
+  const [form, setForm] = useState(emptyForm);
+  type Preview = { count: number; emailAvailable: boolean; previewKey: string; subject: string; body: string; link: string | null };
+  const [preview, setPreview] = useState<(Preview & { draft: string }) | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  // Arriving from a "Message" button pre-fills the person.
   React.useEffect(() => { if (target) setForm((f) => ({ ...f, audience: 'one', targetId: target.id })); }, [target]);
-  const send = useMutation({
-    mutationFn: () => apiFetch<{ sent: number; emailed: number }>('/mrb-admin/messages', { method: 'POST', body: JSON.stringify({ ...form, link: form.link || undefined, targetId: form.targetId || undefined }) }),
-    onSuccess: (r) => { setErr(null); setResult(`Sent to ${r.sent} ${r.sent === 1 ? 'person' : 'people'}${r.emailed ? `, ${r.emailed} also by email` : ''}.`); setForm((f) => ({ ...f, subject: '', body: '', link: '' })); clearTarget(); qc.invalidateQueries({ queryKey: ['mrb-messages'] }); },
-    onError: (e) => { setResult(null); setErr(errText(e)); },
-  });
   const needsTarget = form.audience === 'one' || form.audience === 'tutees_of';
+  const draft = JSON.stringify({ ...form, link: form.link || undefined, targetId: form.targetId || undefined });
+  const currentPreview = preview?.draft === draft ? preview : null;
+  const requestPreview = useMutation({
+    mutationFn: async (snapshot: string) => ({
+      ...await apiFetch<Preview>('/mrb-admin/messages/preview', { method: 'POST', body: snapshot }), draft: snapshot,
+    }),
+    onSuccess: (r) => { setErr(null); setResult(null); setPreview(r); },
+    onError: (e) => { setPreview(null); setResult(null); setErr(errText(e)); },
+  });
+  const send = useMutation({
+    mutationFn: ({ snapshot, previewKey }: { snapshot: string; previewKey: string }) =>
+      apiFetch<{ sent: number; emailed: number }>('/mrb-admin/messages', { method: 'POST', body: JSON.stringify({ ...JSON.parse(snapshot), previewKey }) }),
+    onSuccess: (r) => { setPreview(null); setErr(null); setResult('Sent in the Hub to ' + r.sent + (r.sent === 1 ? ' person' : ' people') + (form.alsoEmail ? '. Email delivered to ' + r.emailed + ' of ' + r.sent + '.' : '.')); setForm(emptyForm); clearTarget(); qc.invalidateQueries({ queryKey: ['mrb-messages'] }); },
+    onError: (e) => { setPreview(null); setResult(null); setErr(errText(e)); },
+  });
   const kinds = useMemo(() => [['message', 'Message'], ['nudge', 'Nudge'], ['redirect', 'Redirect']], []);
   const redirects = [['', 'No link'], ['/practice', 'Their credentials'], ['/practice/sets', 'Learning Sets']];
   return (
@@ -295,33 +308,50 @@ function MessagesTab({ target, clearTarget }: { target: { id: string; label: str
       <Card className="rounded-none p-4 space-y-3">
         <div className="text-sm font-medium flex items-center gap-2"><Send className="h-4 w-4" /> Send a message</div>
         <div className="flex gap-2">
-          {kinds.map(([k, l]) => <Button key={k} size="sm" variant={form.kind === k ? 'default' : 'outline'} className="rounded-none" onClick={() => setForm({ ...form, kind: k, ...(k === 'nudge' ? { audience: 'inactive_learners', subject: form.subject || 'Checking in', body: form.body || 'We have not seen you in the hub for a while. Even a few lines of reflection on something from your work this week would help. Come back when you can.' } : {}) })}>{l}</Button>)}
+          {kinds.map(([k, l]) => <Button key={k} size="sm" variant={form.kind === k ? 'default' : 'outline'} className="rounded-none" onClick={() => setForm({ ...form, kind: k, ...(k === 'nudge' ? { subject: form.subject || 'Checking in', body: form.body || 'We have not seen you in the hub for a while. Even a few lines of reflection on something from your work this week would help. Come back when you can.' } : {}) })}>{l}</Button>)}
         </div>
         <label className="text-xs text-muted-foreground block">Who is it for
-          <select className="mt-1 w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value, targetId: '' })}>
-            {Object.entries(AUDIENCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          <select className="mt-1 w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value, targetId: e.target.value === 'one' ? target?.id ?? '' : '' })}>
+            <option value="" disabled>Choose an audience</option>
+            {Object.entries(AUDIENCE_LABEL).filter(([key]) => key !== 'all_learners').map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>
         {form.audience === 'one' && <p className="text-sm">{target ? <>To <b>{target.label}</b></> : <span className="text-muted-foreground">Use the Message button on the Learners or Tutors tab to choose a person.</span>}</p>}
         {form.audience === 'tutees_of' && (
-          <select className="w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value={form.targetId} onChange={(e) => setForm({ ...form, targetId: e.target.value })}>
-            <option value="">Choose a tutor</option>
-            {(tutors.data ?? []).map((t) => <option key={t.id} value={t.id}>{name(t)}</option>)}
-          </select>
+          <label className="text-xs text-muted-foreground block">Choose a tutor
+            <select className="mt-1 w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value={form.targetId} onChange={(e) => setForm({ ...form, targetId: e.target.value })}>
+              <option value="">Select a tutor</option>
+              {(tutors.data ?? []).map((t) => <option key={t.id} value={t.id}>{name(t)}</option>)}
+            </select>
+          </label>
         )}
-        <Input placeholder="Subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} />
-        <Textarea placeholder="Your message" rows={5} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+        <label className="text-xs text-muted-foreground block">Subject<Input value={form.subject} maxLength={140} onChange={(e) => setForm({ ...form, subject: e.target.value })} /></label>
+        <label className="text-xs text-muted-foreground block">Message<Textarea rows={5} maxLength={4000} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
         <label className="text-xs text-muted-foreground block">Send them to (optional)
           <select className="mt-1 w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value, kind: e.target.value ? 'redirect' : form.kind })}>
             {redirects.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={form.alsoEmail} onChange={(e) => setForm({ ...form, alsoEmail: e.target.checked })} /> Also send by email</label>
-        <div className="flex items-center gap-3">
-          <Button size="sm" className="rounded-none" disabled={send.isPending || !form.subject || !form.body || (form.audience === 'one' && !form.targetId) || (needsTarget && !form.targetId)} onClick={() => { if (form.audience.startsWith('all_') ? window.confirm('Send this to everyone in that group?') : true) send.mutate(); }}>Send</Button>
-          {result && <span className="text-sm text-green-700">{result}</span>}
-          {err && <span className="text-sm text-red-600">{err}</span>}
-        </div>
+        <Button size="sm" variant="outline" disabled={send.isPending || requestPreview.isPending || !form.audience || !form.subject.trim() || !form.body.trim() || (needsTarget && !form.targetId)} onClick={() => { setPreview(null); requestPreview.mutate(draft); }}>
+          {requestPreview.isPending ? 'Checking recipients…' : 'Preview message'}
+        </Button>
+        {currentPreview && (
+          <section aria-label="Message preview" aria-live="polite" className="border p-3 space-y-2">
+            <h3 className="font-medium">Review before sending</h3>
+            <p className="text-sm">{AUDIENCE_LABEL[form.audience]} · {currentPreview.count} {currentPreview.count === 1 ? 'recipient' : 'recipients'}</p>
+            <p className="text-sm">{!form.alsoEmail ? 'Hub only.' : currentPreview.emailAvailable ? 'Hub and email.' : 'Email is unavailable. Turn off “Also send by email” and preview again.'}</p>
+            <p className="text-sm font-medium">{currentPreview.subject}</p>
+            <p className="text-sm whitespace-pre-wrap break-words">{currentPreview.body}</p>
+            {currentPreview.link && <p className="text-sm">Includes the link: {currentPreview.link}</p>}
+            {currentPreview.count === 0 && <p className="text-sm">No active people match this audience.</p>}
+            <Button size="sm" disabled={send.isPending || currentPreview.count === 0 || (form.alsoEmail && !currentPreview.emailAvailable)} onClick={() => send.mutate({ snapshot: draft, previewKey: currentPreview.previewKey })}>
+              {send.isPending ? 'Sending…' : 'Confirm and send'}
+            </Button>
+          </section>
+        )}
+        {result && <p role="status" className="text-sm text-green-700">{result}</p>}
+        {err && <p role="alert" className="text-sm text-red-600">{err}</p>}
       </Card>
       <Card className="rounded-none p-4 space-y-2 max-h-[34rem] overflow-y-auto">
         <div className="text-sm font-medium">Sent</div>
@@ -329,7 +359,7 @@ function MessagesTab({ target, clearTarget }: { target: { id: string; label: str
         {(history.data ?? []).map((m) => (
           <div key={m.id} className="border p-2 text-sm">
             <div className="font-medium">{m.subject} <Badge variant="outline" className="ml-1">{m.kind}</Badge></div>
-            <div className="text-xs text-muted-foreground">{when(m.createdAt)} · {AUDIENCE_LABEL[m.audience] ?? m.audience} · {m.recipients} {m.recipients === 1 ? 'person' : 'people'}{m.emailed ? ` · ${m.emailed} emailed` : ''} · by {m.sender}</div>
+            <div className="text-xs text-muted-foreground">{when(m.createdAt)} · {AUDIENCE_LABEL[m.audience] ?? m.audience} · {m.recipients} {m.recipients === 1 ? 'person' : 'people'}{m.emailed ? ' · ' + m.emailed + ' emailed' : ''} · by {m.sender}</div>
             <div className="mt-1 whitespace-pre-wrap">{m.body}</div>
           </div>
         ))}
