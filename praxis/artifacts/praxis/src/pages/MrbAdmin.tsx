@@ -277,7 +277,7 @@ function MessagesTab({ target, clearTarget }: { target: { id: string; label: str
   const qc = useQueryClient();
   const tutors = useQuery({ queryKey: ['mrb-tutors'], queryFn: () => apiFetch<TutorRow[]>('/mrb-admin/tutors') });
   const history = useQuery({ queryKey: ['mrb-messages'], queryFn: () => apiFetch<Msg[]>('/mrb-admin/messages') });
-  const [form, setForm] = useState({ audience: 'all_learners', kind: 'message', subject: '', body: '', link: '', targetId: '', alsoEmail: false });
+  const [form, setForm] = useState({ audience: '', kind: 'message', subject: '', body: '', link: '', targetId: '', alsoEmail: false });
   const [result, setResult] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   // Arriving from a "Message" button pre-fills the person.
@@ -299,7 +299,7 @@ function MessagesTab({ target, clearTarget }: { target: { id: string; label: str
         </div>
         <label className="text-xs text-muted-foreground block">Who is it for
           <select className="mt-1 w-full border rounded-none px-2 py-2 text-sm bg-background text-foreground" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value, targetId: '' })}>
-            {Object.entries(AUDIENCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            <option value="" disabled>Choose an audience</option>{Object.entries(AUDIENCE_LABEL).filter(([key]) => key !== 'all_learners').map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>
         {form.audience === 'one' && <p className="text-sm">{target ? <>To <b>{target.label}</b></> : <span className="text-muted-foreground">Use the Message button on the Learners or Tutors tab to choose a person.</span>}</p>}
@@ -318,7 +318,7 @@ function MessagesTab({ target, clearTarget }: { target: { id: string; label: str
         </label>
         <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={form.alsoEmail} onChange={(e) => setForm({ ...form, alsoEmail: e.target.checked })} /> Also send by email</label>
         <div className="flex items-center gap-3">
-          <Button size="sm" className="rounded-none" disabled={send.isPending || !form.subject || !form.body || (form.audience === 'one' && !form.targetId) || (needsTarget && !form.targetId)} onClick={() => { if (form.audience.startsWith('all_') ? window.confirm('Send this to everyone in that group?') : true) send.mutate(); }}>Send</Button>
+          <Button size="sm" className="rounded-none" disabled={send.isPending || !form.audience || !form.subject || !form.body || (needsTarget && !form.targetId)} onClick={() => { if (form.audience.startsWith('all_') ? window.confirm('Send this to everyone in that group?') : true) send.mutate(); }}>Send</Button>
           {result && <span className="text-sm text-green-700">{result}</span>}
           {err && <span className="text-sm text-red-600">{err}</span>}
         </div>
