@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
@@ -746,7 +746,9 @@ router.get("/practice/me/credentials/:id/evidence", requireAuth, async (req, res
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
-  const list = await rows(sql`SELECT id, kind, title, body, url, created_at FROM evidence_items WHERE candidate_credential_id = ${req.params.id} ORDER BY created_at`);
+  const list = await rows(sql`SELECT id, kind, title, body,
+      CASE WHEN ${hubMode() === "mrb"} AND kind = 'file' AND file_data IS NULL THEN NULL ELSE url END AS url,
+      created_at FROM evidence_items WHERE candidate_credential_id = ${req.params.id} ORDER BY created_at`);
   res.json(list);
 });
 router.post("/practice/me/credentials/:id/evidence", requireAuth, async (req, res) => {
@@ -796,6 +798,31 @@ router.post("/practice/me/credentials/:id/evidence/upload", requireAuth, async (
   const sizeNote = `${(buf.length / 1024 / 1024).toFixed(1)} MB`;
   const type = guessType(String(filename));
   try {
+    if (hubMode() === "mrb") {
+      // MRB evidence must never be written to the shared object bucket. The
+      // owning learner retrieves it through the authenticated download route.
+      if (!buf.length || buf.length > EVIDENCE_DB_MAX_BYTES || buf.toString("base64") !== dataBase64) {
+        res.status(400).json({ error: "Choose a valid file no larger than 5 MB." });
+        return;
+      }
+      const safeName = String(filename).replace(/[^A-Za-z0-9._-]/g, "_").slice(-160) || "evidence";
+      const label = typeof title === "string" && title !== filename ? title.trim().slice(0, 80).replace(/[^A-Za-z0-9._-]/g, "_") : "";
+      const downloadName = label ? label + "-" + safeName : safeName;
+      const credentialId = String(req.params.id);
+      // A retry after a lost response must return the same evidence item.
+      const id = "mrb-file-" + createHash("sha256").update(JSON.stringify([uid, credentialId, safeName])).update(buf).digest("hex");
+      const url = "/api/practice/evidence/" + id + "/download";
+      const inserted = await rows(sql`
+        INSERT INTO evidence_items (id, candidate_credential_id, kind, title, body, url, file_data, file_type)
+        VALUES (${id}, ${credentialId}, 'file', ${downloadName}, ${sizeNote}, ${url}, ${dataBase64}, ${type})
+        ON CONFLICT (id) DO NOTHING RETURNING id, kind, title, body, url, created_at`);
+      if (inserted[0]) { res.status(201).json(inserted[0]); return; }
+      const existing = await rows(sql`SELECT id, kind, title, body, url, created_at FROM evidence_items
+        WHERE id = ${id} AND candidate_credential_id = ${credentialId}`);
+      if (!existing[0]) { res.status(409).json({ error: "The attachment changed. Please retry." }); return; }
+      res.json(existing[0]);
+      return;
+    }
     if (storageEnabled()) {
       if (buf.length > EVIDENCE_MAX_BYTES) { res.status(400).json({ error: "That file is too large (20MB maximum). Use a link for anything bigger." }); return; }
       const safe = String(filename).replace(/[^A-Za-z0-9._-]/g, "_");
@@ -826,13 +853,17 @@ router.get("/practice/evidence/:id/download", requireAuth, async (req, res) => {
   const row = await rows<{ title: string | null; file_data: string | null; file_type: string | null; candidate_id: string }>(sql`
     SELECT e.title, e.file_data, e.file_type, cc.candidate_id
     FROM evidence_items e JOIN candidate_credentials cc ON cc.id = e.candidate_credential_id
-    WHERE e.id = ${req.params.id} LIMIT 1`);
+    WHERE e.id = ${req.params.id} AND (${hubMode() !== "mrb"} OR cc.candidate_id = ${uid}) LIMIT 1`);
   const r = row[0];
   if (!r || !r.file_data) { res.status(404).json({ error: "Not found" }); return; }
   if (r.candidate_id !== uid && !isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
   const buf = Buffer.from(r.file_data, "base64");
   res.setHeader("Content-Type", r.file_type || "application/octet-stream");
-  res.setHeader("Content-Disposition", `inline; filename="${(r.title || "evidence").replace(/[^A-Za-z0-9._-]/g, "_")}"`);
+  if (hubMode() === "mrb") {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+  }
+  res.setHeader("Content-Disposition", `${hubMode() === "mrb" ? "attachment" : "inline"}; filename="${(r.title || "evidence").replace(/[^A-Za-z0-9._-]/g, "_")}"`);
   res.send(buf);
 });
 
@@ -891,6 +922,7 @@ router.get("/practice/queue", requireAuth, async (req, res) => {
 
 // GET /practice/portfolio/:id -- full portfolio for a reviewer (reflections + evidence + gateway).
 router.get("/practice/portfolio/:id", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(404).json({ error: "Portfolio review takes place in the MRB portal." }); return; }
   if (!isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
   const head = await rows(sql`
     SELECT cc.*, pc.code, pc.title, pc.summary, pc.activity_brief, pc.gateway_guidance, pc.example_assignment,
