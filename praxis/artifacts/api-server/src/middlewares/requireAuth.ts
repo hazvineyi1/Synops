@@ -81,6 +81,12 @@ export const requireAuth: RequestHandler<any, any, any, any> = async (req, res, 
       return;
     }
 
+    // A join-link sign-up that MRB has not approved yet has no access.
+    if (user.status === "pending") {
+      res.status(403).json({ error: "Your sign-up is waiting for approval from the MRB administrator." });
+      return;
+    }
+
     req.userId = user.id;
     req.dbUser = user;
     req.sessionId = session.id;

@@ -15,6 +15,8 @@ export const userRoleEnum = pgEnum("user_role", [
   // funded orgs/programs; sits ALONGSIDE the delivery chain, never inside it. Added via
   // migration-role-funder.sql.
   "funder",
+  // MRB hub administrator. Added at boot in hub mode (lib/hubAutoSetup) and via migration-role-mrb-admin.sql.
+  "mrb_admin",
 ]);
 
 export const coachPersonalityEnum = pgEnum("coach_personality", [
@@ -30,6 +32,8 @@ export const userStatusEnum = pgEnum("user_status", [
   "active",
   // Blocked from signing in. Existing sessions are revoked on suspend.
   "suspended",
+  // Signed up through a join link and waiting for an MRB administrator to approve. Cannot sign in yet.
+  "pending",
 ]);
 
 export const usersTable = pgTable("users", {

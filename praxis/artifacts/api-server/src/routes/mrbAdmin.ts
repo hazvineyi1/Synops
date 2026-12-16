@@ -1,0 +1,572 @@
+import { Router, type Request, type Response, type NextFunction } from "express";
+import { db } from "@workspace/db";
+import {
+  usersTable, partnersTable, organisationsTable, notificationsTable,
+  passwordResetsTable, authSessionsTable,
+} from "@workspace/db";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { requireAuth } from "../middlewares/requireAuth";
+import { hubMode } from "../lib/hub";
+import { ROLE } from "../lib/roles";
+import { hashPassword, newSessionToken, cookieOptions, sessionExpiry, clientIp, SESSION_COOKIE, sha256 } from "../lib/auth";
+import { logAudit } from "../lib/audit";
+import { emailEnabled, sendSetPasswordEmail, sendEmail } from "../lib/email";
+
+/**
+ * MRB hub administration. Mounted always, but answers 404 unless HUB_MODE=mrb. Everything here is
+ * scoped to ONE tenant, the MRB partner and its organisation, whoever calls it, so even the platform
+ * owner can only ever see MRB people and MRB data through these endpoints.
+ *
+ * Who may call: the MRB administrator (mrb_admin) and the platform owner (super_admin). Both are also
+ * confined to the hub by lib/hubLockdown, which is enforced on every API request.
+ *
+ * Tables owned here are created on first use (CREATE TABLE IF NOT EXISTS), the same approach the
+ * practice routes use, so no manual migration is needed on the hub database.
+ */
+
+const router = Router();
+const MRB_HUB_SLUG = "the-mrb";
+const RESET_TTL_MS = 60 * 60 * 1000;
+const GRADING_MODES = ["points", "pass_fail", "complete_incomplete"] as const;
+
+async function rows<T = any>(q: any): Promise<T[]> {
+  const r: any = await db.execute(q);
+  return (r?.rows ?? []) as T[];
+}
+
+let ddlDone: Promise<void> | null = null;
+function ensureTables(): Promise<void> {
+  ddlDone ??= (async () => {
+    const stmts = [
+      sql`CREATE TABLE IF NOT EXISTS hub_settings (
+        partner_id text PRIMARY KEY,
+        gradebook_enabled boolean NOT NULL DEFAULT false,
+        grading_mode text NOT NULL DEFAULT 'complete_incomplete',
+        updated_by text,
+        updated_at timestamp NOT NULL DEFAULT now())`,
+      sql`CREATE TABLE IF NOT EXISTS hub_join_links (
+        code text PRIMARY KEY,
+        partner_id text NOT NULL,
+        role text NOT NULL DEFAULT 'learner',
+        label text,
+        requires_approval boolean NOT NULL DEFAULT true,
+        active boolean NOT NULL DEFAULT true,
+        uses integer NOT NULL DEFAULT 0,
+        created_by text,
+        created_at timestamp NOT NULL DEFAULT now())`,
+      sql`CREATE TABLE IF NOT EXISTS hub_messages (
+        id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        partner_id text NOT NULL,
+        sender_id text NOT NULL,
+        kind text NOT NULL DEFAULT 'message',
+        audience text NOT NULL,
+        target_id text,
+        subject text NOT NULL,
+        body text NOT NULL,
+        link text,
+        recipient_count integer NOT NULL DEFAULT 0,
+        emailed_count integer NOT NULL DEFAULT 0,
+        created_at timestamp NOT NULL DEFAULT now())`,
+    ];
+    for (const s of stmts) await db.execute(s);
+  })().catch((e) => { ddlDone = null; throw e; });
+  return ddlDone;
+}
+
+/** The MRB tenant every endpoint here is confined to. */
+let scopeCache: { partnerId: string; orgId: string | null } | null = null;
+async function hubScope(): Promise<{ partnerId: string; orgId: string | null } | null> {
+  if (scopeCache) return scopeCache;
+  const [partner] = await db.select({ id: partnersTable.id }).from(partnersTable).where(eq(partnersTable.slug, MRB_HUB_SLUG)).limit(1);
+  if (!partner) return null;
+  const [org] = await db.select({ id: organisationsTable.id }).from(organisationsTable)
+    .where(and(eq(organisationsTable.partnerId, partner.id), eq(organisationsTable.name, "The Manchester Review Board"))).limit(1);
+  scopeCache = { partnerId: partner.id, orgId: org?.id ?? null };
+  return scopeCache;
+}
+
+function appBase(req: Request): string {
+  return process.env.APP_URL?.replace(/\/$/, "") || `${req.protocol}://${req.get("host") ?? "localhost"}`;
+}
+
+const hubOnly = (_req: Request, res: Response, next: NextFunction) => {
+  if (hubMode() !== "mrb") { res.status(404).json({ error: "Not found." }); return; }
+  next();
+};
+
+const requireHubAdmin = (req: Request, res: Response, next: NextFunction) => {
+  const role = req.dbUser?.role;
+  if (role !== ROLE.MRB_ADMIN && role !== ROLE.SUPER_ADMIN) { res.status(403).json({ error: "Forbidden" }); return; }
+  next();
+};
+
+const adminChain = [hubOnly, requireAuth, requireHubAdmin];
+
+function personOut(u: any) {
+  return {
+    id: u.id, email: u.email, firstName: u.firstName ?? null, lastName: u.lastName ?? null,
+    role: u.role, status: u.status, lastLoginAt: u.lastLoginAt ?? null, createdAt: u.createdAt ?? null,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// PUBLIC: join links (a learner or tutor opens /join/:code and signs up).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+router.get("/mrb-admin/join/:code", hubOnly, async (req, res) => {
+  await ensureTables();
+  const [link] = await rows(sql`SELECT code, role, label, requires_approval, active FROM hub_join_links WHERE code = ${req.params.code} LIMIT 1`);
+  if (!link || !link.active) { res.status(404).json({ error: "This link is not valid or has been closed." }); return; }
+  res.json({ role: link.role, label: link.label ?? null, requiresApproval: link.requires_approval });
+});
+
+router.post("/mrb-admin/join/:code", hubOnly, async (req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  const [link] = await rows(sql`SELECT code, role, requires_approval, active FROM hub_join_links WHERE code = ${req.params.code} LIMIT 1`);
+  if (!scope || !link || !link.active) { res.status(404).json({ error: "This link is not valid or has been closed." }); return; }
+
+  const email = String(req.body?.email ?? "").toLowerCase().trim();
+  const password = String(req.body?.password ?? "");
+  const firstName = String(req.body?.firstName ?? "").trim() || null;
+  const lastName = String(req.body?.lastName ?? "").trim() || null;
+  if (!email || !email.includes("@")) { res.status(400).json({ error: "Enter a valid email address." }); return; }
+  if (password.length < 8) { res.status(400).json({ error: "Choose a password of at least 8 characters." }); return; }
+  const existing = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
+  if (existing.length) { res.status(409).json({ error: "An account with that email already exists. Please sign in instead." }); return; }
+
+  const role = link.role === "coach" ? "coach" : "learner"; // a link can never create an administrator
+  const pending = !!link.requires_approval;
+  const [created] = await db.insert(usersTable).values({
+    email, firstName, lastName, role: role as any, status: pending ? ("pending" as any) : "active",
+    passwordHash: hashPassword(password), partnerId: scope.partnerId, organisationId: scope.orgId,
+    lastLoginAt: pending ? null : new Date(),
+  }).returning();
+  await db.execute(sql`UPDATE hub_join_links SET uses = uses + 1 WHERE code = ${link.code}`);
+  await logAudit(req, pending ? "mrb.join_pending" : "mrb.join", "user", created.id, { code: link.code, role });
+
+  if (pending) { res.status(202).json({ ok: true, pending: true }); return; }
+  const token = newSessionToken();
+  await db.insert(authSessionsTable).values({
+    token, userId: created.id, ipAddress: clientIp(req as any),
+    userAgent: (req.headers["user-agent"] as string) ?? null, expiresAt: sessionExpiry(),
+  });
+  res.cookie(SESSION_COOKIE, token, cookieOptions());
+  res.status(201).json({ ok: true, pending: false });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Overview
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+router.get("/mrb-admin/overview", ...adminChain, async (_req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const pid = scope.partnerId;
+  const [people] = await rows(sql`
+    SELECT
+      count(*) FILTER (WHERE role = 'learner' AND status IN ('active','invited'))::int AS learners,
+      count(*) FILTER (WHERE role = 'coach' AND status IN ('active','invited'))::int AS tutors,
+      count(*) FILTER (WHERE status = 'pending')::int AS pending,
+      count(*) FILTER (WHERE role = 'learner' AND status = 'active' AND last_login_at > now() - interval '7 days')::int AS active7,
+      count(*) FILTER (WHERE role = 'learner' AND status = 'active' AND (last_login_at IS NULL OR last_login_at < now() - interval '14 days'))::int AS inactive14
+    FROM users WHERE partner_id = ${pid}`);
+  const [creds] = await rows(sql`
+    SELECT count(*)::int AS chosen,
+      count(*) FILTER (WHERE status = 'submitted')::int AS submitted,
+      count(*) FILTER (WHERE status = 'reviewed')::int AS reviewed
+    FROM candidate_credentials WHERE partner_id = ${pid}`).catch(() => [{ chosen: 0, submitted: 0, reviewed: 0 }]);
+  const [unassigned] = await rows(sql`
+    SELECT count(*)::int AS n FROM users u
+    WHERE u.partner_id = ${pid} AND u.role = 'learner' AND u.status IN ('active','invited')
+      AND NOT EXISTS (SELECT 1 FROM tutor_assignments ta WHERE ta.candidate_id = u.id)`).catch(() => [{ n: 0 }]);
+  res.json({ ...people, ...creds, learnersWithoutTutor: unassigned?.n ?? 0 });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// People: add, approve, suspend, remove
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+router.get("/mrb-admin/people", ...adminChain, async (req, res) => {
+  const scope = await hubScope();
+  if (!scope) { res.json([]); return; }
+  const role = String(req.query.role ?? "");
+  const status = String(req.query.status ?? "");
+  const q = String(req.query.q ?? "").trim().toLowerCase();
+  const list = await rows(sql`
+    SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.status, u.last_login_at, u.created_at,
+      (SELECT string_agg(coalesce(t.first_name || ' ' || t.last_name, t.email), ', ')
+         FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = u.id) AS tutors
+    FROM users u
+    WHERE u.partner_id = ${scope.partnerId} AND u.role IN ('learner','coach','mrb_admin')
+      AND (${role} = '' OR u.role = ${role})
+      AND (${status} = '' OR u.status = ${status})
+      AND (${q} = '' OR lower(u.email) LIKE ${"%" + q + "%"} OR lower(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')) LIKE ${"%" + q + "%"})
+    ORDER BY (u.status = 'pending') DESC, u.created_at DESC
+    LIMIT 500`).catch(() => []);
+  res.json(list.map((u: any) => ({
+    id: u.id, email: u.email, firstName: u.first_name, lastName: u.last_name, role: u.role,
+    status: u.status, lastLoginAt: u.last_login_at, createdAt: u.created_at, tutors: u.tutors ?? null,
+  })));
+});
+
+router.post("/mrb-admin/people", ...adminChain, async (req, res) => {
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const email = String(req.body?.email ?? "").toLowerCase().trim();
+  const role = String(req.body?.role ?? "learner");
+  const firstName = String(req.body?.firstName ?? "").trim() || null;
+  const lastName = String(req.body?.lastName ?? "").trim() || null;
+  if (!email || !email.includes("@")) { res.status(400).json({ error: "Enter a valid email address." }); return; }
+  // An MRB administrator adds learners and tutors. Only the platform owner can add another administrator.
+  const allowed: string[] = req.dbUser!.role === ROLE.SUPER_ADMIN ? ["learner", "coach", "mrb_admin"] : ["learner", "coach"];
+  if (!allowed.includes(role)) { res.status(403).json({ error: `You may add: ${allowed.join(", ")}.` }); return; }
+  const existing = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
+  if (existing.length) { res.status(409).json({ error: "Someone with that email already exists." }); return; }
+
+  const [created] = await db.insert(usersTable).values({
+    email, firstName, lastName, role: role as any, status: "invited", partnerId: scope.partnerId, organisationId: scope.orgId,
+  }).returning();
+  const token = newSessionToken();
+  const expiresAt = new Date(Date.now() + RESET_TTL_MS);
+  await db.insert(passwordResetsTable).values({ userId: created.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });
+  const link = `${appBase(req)}/reset-password?token=${token}`;
+  const emailed = emailEnabled() ? (await sendSetPasswordEmail(email, firstName, link, "invite")).ok : false;
+  await logAudit(req, "mrb.person_add", "user", created.id, { email, role });
+  // The link is returned so the admin can pass it on by WhatsApp when email is not delivered.
+  res.status(201).json({ ...personOut(created), link, expiresAt, emailed });
+});
+
+async function inHub(id: string) {
+  const scope = await hubScope();
+  if (!scope) return null;
+  const [u] = await db.select().from(usersTable)
+    .where(and(eq(usersTable.id, id), eq(usersTable.partnerId, scope.partnerId))).limit(1);
+  return u ?? null;
+}
+
+router.patch("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
+  const u = await inHub(req.params.id);
+  if (!u || !["learner", "coach", "mrb_admin"].includes(u.role)) { res.status(404).json({ error: "Not found." }); return; }
+  // An MRB administrator cannot change another administrator. Only the platform owner can.
+  if (u.role === "mrb_admin" && req.dbUser!.role !== ROLE.SUPER_ADMIN) { res.status(403).json({ error: "Forbidden" }); return; }
+  const action = String(req.body?.action ?? "");
+  if (action === "approve") {
+    if (u.status !== "pending") { res.status(409).json({ error: "That person is not waiting for approval." }); return; }
+    await db.update(usersTable).set({ status: "active" }).where(eq(usersTable.id, u.id));
+  } else if (action === "suspend") {
+    if (u.id === req.userId) { res.status(400).json({ error: "You cannot suspend yourself." }); return; }
+    await db.update(usersTable).set({ status: "suspended" }).where(eq(usersTable.id, u.id));
+    await db.update(authSessionsTable).set({ revokedAt: new Date() }).where(eq(authSessionsTable.userId, u.id));
+  } else if (action === "reactivate") {
+    await db.update(usersTable).set({ status: u.passwordHash ? "active" : "invited" }).where(eq(usersTable.id, u.id));
+  } else if (action === "rename") {
+    await db.update(usersTable).set({
+      firstName: String(req.body?.firstName ?? "").trim() || null, lastName: String(req.body?.lastName ?? "").trim() || null,
+    }).where(eq(usersTable.id, u.id));
+  } else { res.status(400).json({ error: "Unknown action." }); return; }
+  await logAudit(req, `mrb.person_${action}`, "user", u.id, {});
+  const fresh = await inHub(u.id);
+  res.json(personOut(fresh));
+});
+
+/** Remove = block sign-in, end sessions and unassign from tutors. Their work is kept (candidate data custody). */
+router.delete("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
+  const u = await inHub(req.params.id);
+  if (!u || !["learner", "coach"].includes(u.role)) { res.status(404).json({ error: "Not found." }); return; }
+  await db.update(usersTable).set({ status: "suspended" }).where(eq(usersTable.id, u.id));
+  await db.update(authSessionsTable).set({ revokedAt: new Date() }).where(eq(authSessionsTable.userId, u.id));
+  await db.execute(sql`DELETE FROM tutor_assignments WHERE candidate_id = ${u.id} OR tutor_id = ${u.id}`).catch(() => {});
+  await logAudit(req, "mrb.person_remove", "user", u.id, {});
+  res.json({ ok: true });
+});
+
+/** Re-issue the set-password link (for someone who never received or lost it). */
+router.post("/mrb-admin/people/:id/invite-link", ...adminChain, async (req, res) => {
+  const u = await inHub(req.params.id);
+  if (!u) { res.status(404).json({ error: "Not found." }); return; }
+  const token = newSessionToken();
+  const expiresAt = new Date(Date.now() + RESET_TTL_MS);
+  await db.insert(passwordResetsTable).values({ userId: u.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });
+  const link = `${appBase(req)}/reset-password?token=${token}`;
+  const emailed = emailEnabled() ? (await sendSetPasswordEmail(u.email, u.firstName ?? null, link, u.status === "invited" ? "invite" : "reset")).ok : false;
+  await logAudit(req, "mrb.invite_link", "user", u.id, {});
+  res.json({ link, expiresAt, emailed });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Tutors: assign learners
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+router.put("/mrb-admin/learners/:id/tutors", ...adminChain, async (req, res) => {
+  const scope = await hubScope();
+  const learner = await inHub(req.params.id);
+  if (!scope || !learner || learner.role !== "learner") { res.status(404).json({ error: "Not found." }); return; }
+  const tutorIds: string[] = Array.isArray(req.body?.tutorIds) ? req.body.tutorIds.map(String) : [];
+  if (tutorIds.length) {
+    const ok = await db.select({ id: usersTable.id }).from(usersTable)
+      .where(and(inArray(usersTable.id, tutorIds), eq(usersTable.partnerId, scope.partnerId), eq(usersTable.role, "coach")));
+    if (ok.length !== new Set(tutorIds).size) { res.status(400).json({ error: "Choose tutors from your own tutor list." }); return; }
+  }
+  await db.execute(sql`DELETE FROM tutor_assignments WHERE candidate_id = ${learner.id}`);
+  for (const t of new Set(tutorIds)) {
+    await db.execute(sql`INSERT INTO tutor_assignments (candidate_id, tutor_id, partner_id) VALUES (${learner.id}, ${t}, ${scope.partnerId}) ON CONFLICT DO NOTHING`);
+  }
+  await logAudit(req, "mrb.tutor_assign", "user", learner.id, { tutorIds });
+  res.json({ ok: true });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Statistics
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One row per learner: progress and recent activity, so the admin can see who needs a nudge. */
+router.get("/mrb-admin/learners", ...adminChain, async (_req, res) => {
+  const scope = await hubScope();
+  if (!scope) { res.json([]); return; }
+  const list = await rows(sql`
+    SELECT u.id, u.email, u.first_name, u.last_name, u.status, u.last_login_at, u.created_at,
+      (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.candidate_id = u.id) AS credentials,
+      (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.candidate_id = u.id AND cc.status = 'submitted') AS submitted,
+      (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.candidate_id = u.id AND cc.status = 'reviewed') AS reviewed,
+      (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.candidate_id = u.id AND cc.plan_approved_at IS NOT NULL) AS plans_approved,
+      (SELECT count(*)::int FROM reflection_entries r JOIN candidate_credentials cc ON cc.id = r.candidate_credential_id WHERE cc.candidate_id = u.id) AS reflections,
+      (SELECT count(*)::int FROM evidence_items e JOIN candidate_credentials cc ON cc.id = e.candidate_credential_id WHERE cc.candidate_id = u.id) AS evidence,
+      GREATEST(
+        u.last_login_at,
+        (SELECT max(r.created_at) FROM reflection_entries r JOIN candidate_credentials cc ON cc.id = r.candidate_credential_id WHERE cc.candidate_id = u.id),
+        (SELECT max(e.created_at) FROM evidence_items e JOIN candidate_credentials cc ON cc.id = e.candidate_credential_id WHERE cc.candidate_id = u.id)
+      ) AS last_activity,
+      (SELECT string_agg(coalesce(t.first_name || ' ' || t.last_name, t.email), ', ')
+         FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = u.id) AS tutors
+    FROM users u
+    WHERE u.partner_id = ${scope.partnerId} AND u.role = 'learner' AND u.status IN ('active','invited','pending')
+    ORDER BY last_activity ASC NULLS FIRST
+    LIMIT 1000`).catch(() => []);
+  res.json(list.map((r: any) => ({
+    id: r.id, email: r.email, firstName: r.first_name, lastName: r.last_name, status: r.status,
+    lastLoginAt: r.last_login_at, lastActivity: r.last_activity, credentials: r.credentials, submitted: r.submitted,
+    reviewed: r.reviewed, plansApproved: r.plans_approved, reflections: r.reflections, evidence: r.evidence, tutors: r.tutors ?? null,
+  })));
+});
+
+router.get("/mrb-admin/learners/:id", ...adminChain, async (req, res) => {
+  const u = await inHub(req.params.id);
+  if (!u || u.role !== "learner") { res.status(404).json({ error: "Not found." }); return; }
+  const credentials = await rows(sql`
+    SELECT cc.id, pc.title, cc.status, cc.sort, cc.self_g1, cc.self_g2, cc.self_g3, cc.plan_approved_at, cc.submitted_at, cc.reviewed_at,
+      (SELECT count(*)::int FROM reflection_entries r WHERE r.candidate_credential_id = cc.id) AS reflections,
+      (SELECT count(*)::int FROM evidence_items e WHERE e.candidate_credential_id = cc.id) AS evidence,
+      (SELECT max(r.created_at) FROM reflection_entries r WHERE r.candidate_credential_id = cc.id) AS last_reflection
+    FROM candidate_credentials cc JOIN practice_credentials pc ON pc.id = cc.credential_id
+    WHERE cc.candidate_id = ${u.id} ORDER BY cc.sort, cc.created_at`).catch(() => []);
+  const tutors = await rows(sql`
+    SELECT t.id, t.first_name, t.last_name, t.email FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = ${u.id}`).catch(() => []);
+  const messages = await rows(sql`
+    SELECT n.id, n.title, n.body, n.link, n.read, n.created_at FROM notifications n
+    WHERE n.user_id = ${u.id} AND n.actor_id IS NOT NULL ORDER BY n.created_at DESC LIMIT 20`).catch(() => []);
+  res.json({
+    person: personOut(u),
+    credentials: credentials.map((c: any) => ({
+      id: c.id, title: c.title, status: c.status, sort: c.sort, gateways: [c.self_g1, c.self_g2, c.self_g3],
+      planApprovedAt: c.plan_approved_at, submittedAt: c.submitted_at, reviewedAt: c.reviewed_at,
+      reflections: c.reflections, evidence: c.evidence, lastReflection: c.last_reflection,
+    })),
+    tutors: tutors.map((t: any) => ({ id: t.id, name: [t.first_name, t.last_name].filter(Boolean).join(" ") || t.email, email: t.email })),
+    messages: messages.map((m: any) => ({ id: m.id, title: m.title, body: m.body, link: m.link, read: m.read, createdAt: m.created_at })),
+  });
+});
+
+/**
+ * Tutor engagement. These are the interactions the hub actually records: assigned learners, learning
+ * plans approved, posts in Learning Sets, the tutor's own sign-ins, and how many of their learners have
+ * gone quiet. (Conversations that happen outside the hub, such as WhatsApp or calls, are not visible.)
+ */
+router.get("/mrb-admin/tutors", ...adminChain, async (_req, res) => {
+  const scope = await hubScope();
+  if (!scope) { res.json([]); return; }
+  const list = await rows(sql`
+    SELECT t.id, t.email, t.first_name, t.last_name, t.status, t.last_login_at,
+      (SELECT count(*)::int FROM tutor_assignments ta WHERE ta.tutor_id = t.id) AS learners,
+      (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.plan_approved_by = t.id) AS plans_approved,
+      (SELECT max(cc.plan_approved_at) FROM candidate_credentials cc WHERE cc.plan_approved_by = t.id) AS last_plan_approved,
+      (SELECT count(*)::int FROM learning_set_posts p WHERE p.author_id = t.id) AS set_posts,
+      (SELECT max(p.created_at) FROM learning_set_posts p WHERE p.author_id = t.id) AS last_set_post,
+      (SELECT count(*)::int FROM tutor_assignments ta JOIN users l ON l.id = ta.candidate_id
+         WHERE ta.tutor_id = t.id AND (l.last_login_at IS NULL OR l.last_login_at < now() - interval '14 days')) AS quiet_learners,
+      (SELECT count(*)::int FROM tutor_assignments ta JOIN candidate_credentials cc ON cc.candidate_id = ta.candidate_id
+         WHERE ta.tutor_id = t.id AND cc.plan_approved_at IS NULL) AS plans_waiting
+    FROM users t
+    WHERE t.partner_id = ${scope.partnerId} AND t.role = 'coach' AND t.status IN ('active','invited')
+    ORDER BY t.first_name NULLS LAST`).catch(() => []);
+  res.json(list.map((r: any) => ({
+    id: r.id, email: r.email, firstName: r.first_name, lastName: r.last_name, status: r.status, lastLoginAt: r.last_login_at,
+    learners: r.learners, plansApproved: r.plans_approved, lastPlanApproved: r.last_plan_approved, setPosts: r.set_posts,
+    lastSetPost: r.last_set_post, quietLearners: r.quiet_learners, plansWaiting: r.plans_waiting,
+  })));
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Messages: one learner, a group, a nudge, or a redirect. Delivered in the hub (and by email if asked).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const AUDIENCES = ["one", "all_learners", "all_tutors", "inactive_learners", "tutees_of"] as const;
+type Audience = (typeof AUDIENCES)[number];
+
+/** Only links inside the hub are allowed, so a message can never send people to an outside site. */
+function safeHubLink(v: unknown): string | null {
+  const s = String(v ?? "").trim();
+  if (!s) return null;
+  return /^\/(?!\/)[A-Za-z0-9/_\-?=&.#%]*$/.test(s) ? s : null;
+}
+
+router.post("/mrb-admin/messages", ...adminChain, async (req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const audience = String(req.body?.audience ?? "") as Audience;
+  const kind = ["message", "nudge", "redirect"].includes(req.body?.kind) ? String(req.body.kind) : "message";
+  const subject = String(req.body?.subject ?? "").trim().slice(0, 140);
+  const body = String(req.body?.body ?? "").trim().slice(0, 4000);
+  const targetId = req.body?.targetId ? String(req.body.targetId) : null;
+  const alsoEmail = req.body?.alsoEmail === true;
+  const link = safeHubLink(req.body?.link);
+  if (!AUDIENCES.includes(audience)) { res.status(400).json({ error: "Choose who the message is for." }); return; }
+  if (!subject || !body) { res.status(400).json({ error: "Write a subject and a message." }); return; }
+  if (req.body?.link && !link) { res.status(400).json({ error: "A link must be a page inside the hub, such as /practice." }); return; }
+  if ((audience === "one" || audience === "tutees_of") && !targetId) { res.status(400).json({ error: "Choose a person." }); return; }
+
+  const pid = scope.partnerId;
+  let recipients: { id: string; email: string; firstName: string | null }[] = [];
+  const base = sql`SELECT u.id, u.email, u.first_name AS "firstName" FROM users u WHERE u.partner_id = ${pid} AND u.status = 'active'`;
+  if (audience === "one") {
+    recipients = await rows(sql`${base} AND u.id = ${targetId} AND u.role IN ('learner','coach')`);
+  } else if (audience === "all_learners") {
+    recipients = await rows(sql`${base} AND u.role = 'learner'`);
+  } else if (audience === "all_tutors") {
+    recipients = await rows(sql`${base} AND u.role = 'coach'`);
+  } else if (audience === "inactive_learners") {
+    recipients = await rows(sql`${base} AND u.role = 'learner' AND (u.last_login_at IS NULL OR u.last_login_at < now() - interval '14 days')`);
+  } else {
+    recipients = await rows(sql`${base} AND u.role = 'learner' AND EXISTS (SELECT 1 FROM tutor_assignments ta WHERE ta.candidate_id = u.id AND ta.tutor_id = ${targetId})`);
+  }
+  if (!recipients.length) { res.status(404).json({ error: "No one matches that audience right now." }); return; }
+
+  await db.insert(notificationsTable).values(recipients.map((r) => ({
+    userId: r.id, type: "system" as const, title: subject, body, link, actorId: req.userId!,
+  })));
+
+  let emailed = 0;
+  if (alsoEmail && emailEnabled()) {
+    for (const r of recipients) {
+      const safe = body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
+      const ok = await sendEmail({ to: r.email, subject, html: `<p>${r.firstName ? `Hello ${r.firstName.replace(/</g, "")},` : "Hello,"}</p><p>${safe}</p>`, text: body }).catch(() => ({ ok: false }));
+      if (ok.ok) emailed++;
+    }
+  }
+  await db.execute(sql`INSERT INTO hub_messages (partner_id, sender_id, kind, audience, target_id, subject, body, link, recipient_count, emailed_count)
+    VALUES (${pid}, ${req.userId!}, ${kind}, ${audience}, ${targetId}, ${subject}, ${body}, ${link}, ${recipients.length}, ${emailed})`);
+  await logAudit(req, "mrb.message_send", "message", null, { audience, kind, recipients: recipients.length });
+  res.status(201).json({ sent: recipients.length, emailed });
+});
+
+router.get("/mrb-admin/messages", ...adminChain, async (_req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.json([]); return; }
+  const list = await rows(sql`
+    SELECT m.id, m.kind, m.audience, m.subject, m.body, m.link, m.recipient_count, m.emailed_count, m.created_at,
+      coalesce(s.first_name || ' ' || s.last_name, s.email) AS sender
+    FROM hub_messages m LEFT JOIN users s ON s.id = m.sender_id
+    WHERE m.partner_id = ${scope.partnerId} ORDER BY m.created_at DESC LIMIT 100`);
+  res.json(list.map((m: any) => ({
+    id: m.id, kind: m.kind, audience: m.audience, subject: m.subject, body: m.body, link: m.link,
+    recipients: m.recipient_count, emailed: m.emailed_count, createdAt: m.created_at, sender: m.sender,
+  })));
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Settings: gradebook on/off and how outcomes are shown
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+async function readSettings(partnerId: string) {
+  const [s] = await rows(sql`SELECT gradebook_enabled, grading_mode, updated_at FROM hub_settings WHERE partner_id = ${partnerId}`);
+  return { gradebookEnabled: s?.gradebook_enabled ?? false, gradingMode: (s?.grading_mode ?? "complete_incomplete") as string, updatedAt: s?.updated_at ?? null };
+}
+
+router.get("/mrb-admin/settings", ...adminChain, async (_req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  res.json({ ...(await readSettings(scope.partnerId)), gradingModes: GRADING_MODES });
+});
+
+router.put("/mrb-admin/settings", ...adminChain, async (req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const cur = await readSettings(scope.partnerId);
+  const enabled = typeof req.body?.gradebookEnabled === "boolean" ? req.body.gradebookEnabled : cur.gradebookEnabled;
+  const mode = req.body?.gradingMode === undefined ? cur.gradingMode : String(req.body.gradingMode);
+  if (!(GRADING_MODES as readonly string[]).includes(mode)) { res.status(400).json({ error: "Choose points, pass or fail, or complete or incomplete." }); return; }
+  await db.execute(sql`INSERT INTO hub_settings (partner_id, gradebook_enabled, grading_mode, updated_by, updated_at)
+    VALUES (${scope.partnerId}, ${enabled}, ${mode}, ${req.userId!}, now())
+    ON CONFLICT (partner_id) DO UPDATE SET gradebook_enabled = ${enabled}, grading_mode = ${mode}, updated_by = ${req.userId!}, updated_at = now()`);
+  await logAudit(req, "mrb.settings_update", "hub_settings", scope.partnerId, { enabled, mode });
+  res.json({ ...(await readSettings(scope.partnerId)), gradingModes: GRADING_MODES });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Join links
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+function genCode() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"; // no 0/o/1/l/i, easy to read out
+  let out = "";
+  for (let i = 0; i < 8; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return out;
+}
+
+router.get("/mrb-admin/join-links", ...adminChain, async (req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.json([]); return; }
+  const list = await rows(sql`SELECT code, role, label, requires_approval, active, uses, created_at FROM hub_join_links WHERE partner_id = ${scope.partnerId} ORDER BY created_at DESC`);
+  res.json(list.map((l: any) => ({
+    code: l.code, role: l.role, label: l.label, requiresApproval: l.requires_approval, active: l.active, uses: l.uses,
+    createdAt: l.created_at, url: `${appBase(req)}/join/${l.code}`,
+  })));
+});
+
+router.post("/mrb-admin/join-links", ...adminChain, async (req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const role = req.body?.role === "coach" ? "coach" : "learner";
+  const label = String(req.body?.label ?? "").trim().slice(0, 80) || null;
+  const requiresApproval = req.body?.requiresApproval !== false; // approval is on unless the admin turns it off
+  let code = "";
+  for (let i = 0; i < 6 && !code; i++) {
+    const c = genCode();
+    try { await db.execute(sql`INSERT INTO hub_join_links (code, partner_id, role, label, requires_approval, created_by) VALUES (${c}, ${scope.partnerId}, ${role}, ${label}, ${requiresApproval}, ${req.userId!})`); code = c; } catch { /* collision, retry */ }
+  }
+  if (!code) { res.status(500).json({ error: "Could not create the link." }); return; }
+  await logAudit(req, "mrb.join_link_create", "join_link", code, { role, requiresApproval });
+  res.status(201).json({ code, role, label, requiresApproval, active: true, uses: 0, url: `${appBase(req)}/join/${code}` });
+});
+
+router.patch("/mrb-admin/join-links/:code", ...adminChain, async (req, res) => {
+  await ensureTables();
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const [l] = await rows(sql`SELECT code, active, requires_approval FROM hub_join_links WHERE code = ${req.params.code} AND partner_id = ${scope.partnerId}`);
+  if (!l) { res.status(404).json({ error: "Not found." }); return; }
+  const active = typeof req.body?.active === "boolean" ? req.body.active : l.active;
+  const requiresApproval = typeof req.body?.requiresApproval === "boolean" ? req.body.requiresApproval : l.requires_approval;
+  await db.execute(sql`UPDATE hub_join_links SET active = ${active}, requires_approval = ${requiresApproval} WHERE code = ${l.code}`);
+  await logAudit(req, "mrb.join_link_update", "join_link", l.code, { active, requiresApproval });
+  res.json({ ok: true, active, requiresApproval });
+});
+
+export default router;

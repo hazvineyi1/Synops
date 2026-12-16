@@ -1,5 +1,7 @@
 import { Router } from "express";
 import healthRouter from "./health";
+import mrbAdminRouter from "./mrbAdmin";
+import { hubAdminLockdown } from "../lib/hubLockdown";
 import authRouter from "./auth";
 import mfaRouter from "./mfa";
 import platformRouter from "./platform";
@@ -69,6 +71,9 @@ import devRouter, { devRoutesEnabled } from "./dev";
 
 const router = Router();
 
+// MRB hub only: platform owner and MRB admin can reach the hub and nothing else. First, so no router
+// below can be reached around it. A no-op outside hub mode.
+router.use(hubAdminLockdown);
 router.use(kidCutoutRouter);
 router.use(k12PublicRouter);
 router.use(adminCatalogRouter);
@@ -117,6 +122,7 @@ router.use(supportRouter);
 router.use(whatsappRouter);
 router.use(stationRouter);
 router.use(practiceRouter);
+router.use(mrbAdminRouter);
 router.use(deliveryRouter);
 router.use(accessRequestsRouter);
 router.use(promptTemplatesRouter);

@@ -19,6 +19,9 @@ export const ROLE = {
   LEARNER: "learner",
   INSTRUCTIONAL_DESIGNER: "instructional_designer",
   FUNDER: "funder",
+  // MRB hub only: runs the Hub for MRB (people, cohorts, messages, statistics, gradebook settings).
+  // Deliberately in NO tier list below, so it never reaches other organisations or the platform console.
+  MRB_ADMIN: "mrb_admin",
 } as const;
 
 export type Role = (typeof ROLE)[keyof typeof ROLE];
@@ -43,6 +46,8 @@ export const isLearner = (r: string): boolean => r === ROLE.LEARNER;
  * scoped endpoints and nothing else. It sits ALONGSIDE the hierarchy, not inside it.
  */
 export const isFunder = (r: string): boolean => r === ROLE.FUNDER;
+/** MRB hub administrator. Works only inside the MRB hub deployment (see lib/hubLockdown). */
+export const isMrbAdmin = (r: string): boolean => r === ROLE.MRB_ADMIN;
 
 /** Facilitator or above, may administer an organization's delivery layer. */
 export const canAdministerOrg = (r: string): boolean => isSuperAdmin(r) || isFacilitator(r);

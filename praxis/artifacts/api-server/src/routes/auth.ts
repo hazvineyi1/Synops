@@ -113,6 +113,14 @@ router.post("/auth/login", async (req, res) => {
     return;
   }
 
+  // Join-link sign-up still waiting for an MRB administrator. Checked after the password-free
+  // suspended check but before any session is issued.
+  if (user.status === "pending") {
+    await logAttempt("suspended");
+    res.status(403).json({ error: "Your sign-up is waiting for approval from the MRB administrator." });
+    return;
+  }
+
   if (!verifyPassword(password, user.passwordHash)) {
     await logAttempt("bad_password");
     res.status(401).json({ error: "Invalid email or password." });
