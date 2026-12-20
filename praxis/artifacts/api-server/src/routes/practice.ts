@@ -488,7 +488,7 @@ router.get("/practice/me", requireAuth, async (req, res) => {
   const list = await rows(sql`
     SELECT cc.*, pc.code, pc.title, pc.summary, pc.activity_brief, pc.gateway_guidance, pc.example_assignment,
       (SELECT count(*)::int FROM reflection_entries r WHERE r.candidate_credential_id = cc.id) AS reflection_count,
-      (SELECT count(*)::int FROM evidence_items e WHERE e.candidate_credential_id = cc.id) AS evidence_count,
+      (CASE WHEN ${hubMode() === "mrb"} THEN 0 ELSE (SELECT count(*)::int FROM evidence_items e WHERE e.candidate_credential_id = cc.id) END) AS evidence_count,
       (SELECT COALESCE(json_object_agg(stage, c), '{}'::json) FROM (SELECT stage, count(*)::int c FROM reflection_entries WHERE candidate_credential_id = cc.id GROUP BY stage) s) AS stage_counts,
       (SELECT feedback FROM credential_reviews cr WHERE cr.candidate_credential_id = cc.id ORDER BY cr.created_at DESC LIMIT 1) AS latest_feedback,
       (SELECT outcome FROM credential_reviews cr WHERE cr.candidate_credential_id = cc.id ORDER BY cr.created_at DESC LIMIT 1) AS latest_outcome,
@@ -746,10 +746,12 @@ router.get("/practice/me/credentials/:id/evidence", requireAuth, async (req, res
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
+  if (hubMode() === "mrb") { res.setHeader("Cache-Control", "private, no-store"); res.json([]); return; }
   const list = await rows(sql`SELECT id, kind, title, body, url, created_at FROM evidence_items WHERE candidate_credential_id = ${req.params.id} ORDER BY created_at`);
   res.json(list);
 });
 router.post("/practice/me/credentials/:id/evidence", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
@@ -760,6 +762,7 @@ router.post("/practice/me/credentials/:id/evidence", requireAuth, async (req, re
   res.status(201).json(ins[0]);
 });
 router.delete("/practice/me/evidence/:evidenceId", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
   const uid = req.userId!;
   await db.execute(sql`
     DELETE FROM evidence_items WHERE id = ${req.params.evidenceId}
@@ -787,6 +790,7 @@ const EVIDENCE_DB_MAX_BYTES = 5 * 1024 * 1024;
 // a voice note) as evidence. Low-data friendly: the candidate can prepare offline and upload once.
 // Uses Supabase Storage if configured, otherwise stores the file in the database (up to 5MB).
 router.post("/practice/me/credentials/:id/evidence/upload", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
@@ -822,6 +826,7 @@ router.post("/practice/me/credentials/:id/evidence/upload", requireAuth, async (
 // GET /practice/evidence/:id/download -- stream a database-stored evidence file. The owning candidate
 // or any staff reviewer may fetch it. Served as a direct link (cookie auth), so it downloads inline.
 router.get("/practice/evidence/:id/download", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
   const uid = req.userId!;
   const row = await rows<{ title: string | null; file_data: string | null; file_type: string | null; candidate_id: string }>(sql`
     SELECT e.title, e.file_data, e.file_type, cc.candidate_id
@@ -879,7 +884,7 @@ router.get("/practice/queue", requireAuth, async (req, res) => {
     SELECT cc.id, cc.candidate_id, cc.submitted_at, pc.code, pc.title,
       u.first_name, u.last_name, u.email,
       (SELECT count(*)::int FROM reflection_entries r WHERE r.candidate_credential_id = cc.id) AS reflection_count,
-      (SELECT count(*)::int FROM evidence_items e WHERE e.candidate_credential_id = cc.id) AS evidence_count
+      (CASE WHEN ${hubMode() === "mrb"} THEN 0 ELSE (SELECT count(*)::int FROM evidence_items e WHERE e.candidate_credential_id = cc.id) END) AS evidence_count
     FROM candidate_credentials cc
     JOIN practice_credentials pc ON pc.id = cc.credential_id
     JOIN users u ON u.id = cc.candidate_id
@@ -891,6 +896,7 @@ router.get("/practice/queue", requireAuth, async (req, res) => {
 
 // GET /practice/portfolio/:id -- full portfolio for a reviewer (reflections + evidence + gateway).
 router.get("/practice/portfolio/:id", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
   if (!isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
   const head = await rows(sql`
     SELECT cc.*, pc.code, pc.title, pc.summary, pc.activity_brief, pc.gateway_guidance, pc.example_assignment,
@@ -1517,6 +1523,7 @@ router.get("/practice/certification/reviewers", requireAuth, async (req, res) =>
 // judgements. It returns a per-gateway verdict with rationale, concrete gaps, and a DRAFT of
 // developmental feedback the reviewer edits. Advisory only, the human decides and owns the words.
 router.post("/practice/portfolio/:id/prescreen", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
   if (!isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
   const head = await rows<{ title: string; activity_brief: string | null; gateway_guidance: string | null }>(sql`
     SELECT pc.title, pc.activity_brief, pc.gateway_guidance FROM candidate_credentials cc
@@ -1708,7 +1715,7 @@ async function coachCapture(
   for (const c of Array.isArray(parsed?.captures) ? parsed.captures : []) {
     const text = String(c?.text ?? "").replace(/[—–]/g, ", ").trim();
     if (!text || text.length < 12) continue;
-    if (c?.target === "evidence") {
+    if (c?.target === "evidence" && hubMode() !== "mrb") {
       out.push({ target: "evidence", title: c?.title ? String(c.title).slice(0, 120) : undefined, text });
     } else {
       const stage = focus ?? (CAPTURE_STAGES.includes(String(c?.stage)) ? String(c.stage) : "description");
@@ -1822,7 +1829,7 @@ router.post("/practice/coach/capture", requireAuth, async (req, res) => {
   let existing = "";
   try {
     const refs = await rows<{ stage: string; content: string }>(sql`SELECT stage, content FROM reflection_entries WHERE candidate_credential_id = ${candidateCredentialId} ORDER BY created_at`);
-    const ev = await rows<{ title: string | null; body: string | null }>(sql`SELECT title, body FROM evidence_items WHERE candidate_credential_id = ${candidateCredentialId} ORDER BY created_at`);
+    const ev = hubMode() === "mrb" ? [] : await rows<{ title: string | null; body: string | null }>(sql`SELECT title, body FROM evidence_items WHERE candidate_credential_id = ${candidateCredentialId} ORDER BY created_at`);
     existing = [
       ...refs.map((r) => `(${CAPTURE_LABELS[r.stage] ?? r.stage}) ${r.content}`),
       ...ev.map((e) => `[evidence] ${[e.title, e.body].filter(Boolean).join(" ")}`),
