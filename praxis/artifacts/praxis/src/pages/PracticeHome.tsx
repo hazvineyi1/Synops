@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { isMrbHub } from '@/lib/hub';
 import { useLocation } from 'wouter';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -210,7 +210,7 @@ function Orientation({ name, programName, audience, coachName, guided, hasCreden
         <div><span className="font-medium text-foreground">The cycle</span> is the four moves inside every credential: {a.cycleDo}, reflect on it, name what you learned, and try it again. The progress bar fills as you work them.</div>
         <div><span className="font-medium text-foreground">Guided and Pro</span> (top right) change how much help you see: Guided explains each step, Pro is a denser view once you know your way around.</div>
       </div>
-      {!hasCredentials && (
+      {!hasCredentials && !isMrbHub && (
         <div className="pt-1">
           <div className="ed-overline text-muted-foreground mb-2">Your first step</div>
           <Button onClick={onStart} className="rounded-none gap-2">
@@ -256,10 +256,10 @@ function StageDots({ lit }: { lit: Record<string, boolean> }) {
 // never promises submission, review or a verifiable credential here.
 const MRB_HUB_AUD = {
   ...AUD.leadership,
-  goal: 'This is your space to make sense of your practice. Choose the credential you are working on, bring something real from your work, and reflect on it with your coach over time. Save your reflections here. When your portfolio is ready, submit it and attach your evidence in MRB\'s own portal, as your programme handbook explains.',
+  goal: 'This is your space to make sense of your practice. Start with a situation from work, choose a credential that fits it, and reflect on it with your coach over time. Save your reflections here. When your portfolio is ready, submit it and attach your evidence in MRB\'s own portal, as your programme handbook explains.',
   steps: (coach: string) => [
-    ['Choose what you are working on', 'Pick the credential you are working towards, and say in a line why it fits your practice.'],
-    ['Do the work', 'Use something real from your practice, from the last six months if you like. Use roles, not names.'],
+    ['Start with a situation from work', 'Think of a real moment when you made a decision or helped others act. Use roles, not names.'],
+    ['Choose a credential that fits', 'Pick the leadership practice that best matches your situation.'],
     [`Reflect with ${coach}`, 'Your coach asks rather than tells, helping you see what happened for you and for the people around you.'],
     ['Take it to MRB', 'Copy your portfolio text, then submit it and attach your evidence in MRB\'s portal.'],
   ] as [string, string][],
@@ -276,10 +276,16 @@ export function PracticeHome() {
   const aud = isMrbHub ? MRB_HUB_AUD : AUD[audience];
   const programName = brand?.displayName || 'Practice';
   const { data: me } = useGetMe();
-  const { data: mine = [] } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
+  const { data: mine = [], isSuccess: hasLoadedCredentials } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
   const { data: catalogue = [] } = useQuery({ queryKey: ['practice-credentials'], queryFn: () => apiFetch<Credential[]>('/practice/credentials') });
 
   const [picking, setPicking] = useState(false);
+  const [situation, setSituation] = useState('');
+  const firstMrbCredential = isMrbHub && hasLoadedCredentials && mine.length === 0;
+  const showFirstChooser = firstMrbCredential && picking && !!situation.trim();
+  useEffect(() => {
+    if (showFirstChooser) document.getElementById('choose-credentials-heading')?.focus();
+  }, [showFirstChooser]);
   const chosenIds = new Set(mine.map((m) => m.credential_id));
   const available = catalogue.filter((c) => !chosenIds.has(c.id));
   // In the MRB hub the order and lock of credentials is MRB's process, so the hub never offers them.
@@ -300,6 +306,7 @@ export function PracticeHome() {
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ['practice-me'] });
       setPicking(false);
+      if (firstMrbCredential) setSituation('');
       // Choosing and saying why takes the learner straight into the cycle, not back to the list.
       if (created?.id) navigate(`/practice/c/${created.id}`);
     },
@@ -330,9 +337,9 @@ export function PracticeHome() {
           </div>
           <div className="flex items-center gap-3">
             <ModeToggle />
-            {guidedLocked
+            {(!isMrbHub || mine.length > 0) && (guidedLocked
               ? <Button className="gap-1.5 rounded-none" onClick={() => navigate(`/practice/c/${activeMine!.id}`)}><ArrowRight className="h-4 w-4" /> Continue your credential</Button>
-              : <Button className="gap-1.5 rounded-none" onClick={() => setPicking((p) => !p)}><Plus className="h-4 w-4" /> Choose a credential</Button>}
+              : <Button className="gap-1.5 rounded-none" onClick={() => setPicking((p) => !p)}><Plus className="h-4 w-4" /> Choose a credential</Button>)}
           </div>
         </div>
         <Rule strong className="mt-6" />
@@ -351,8 +358,22 @@ export function PracticeHome() {
         )}
       </div>
 
+      {firstMrbCredential && (
+        <EditorialCard accent className="p-6 sm:p-8 space-y-3">
+          <form aria-labelledby="first-situation-heading" onSubmit={(event) => { event.preventDefault(); if (situation.trim()) setPicking(true); }}>
+            <Overline>Your first step</Overline>
+            <h2 id="first-situation-heading" className="ed-h2 mt-1">Start with a situation from work</h2>
+            <p id="first-situation-hint" className="text-sm text-muted-foreground mt-2 max-w-2xl">In one or two sentences, describe a real situation where you made a decision or helped others act. Use roles, not names, and leave out details that could identify anyone.</p>
+            <label htmlFor="first-situation" className="mt-4 block text-sm font-medium">What happened?</label>
+            <textarea id="first-situation" aria-describedby="first-situation-hint first-situation-save" value={situation} disabled={choose.isPending} onChange={(event) => { setSituation(event.target.value); setPicking(false); choose.reset(); }} maxLength={1000} rows={3} className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+            <p id="first-situation-save" className="text-xs text-muted-foreground mt-1">Your situation is saved when you add a credential.</p>
+            <Button type="submit" disabled={!situation.trim() || choose.isPending} className="mt-3 rounded-none gap-2">Choose a credential <ArrowRight className="h-4 w-4" /></Button>
+          </form>
+        </EditorialCard>
+      )}
+
       {/* Start here: a warm orientation with clear goals and steps, especially for new candidates. */}
-      <Orientation name={me?.firstName ?? undefined} programName={programName} audience={audience} coachName={coachName} guided={guidedDemo} hasCredentials={mine.length > 0} onStart={goToChoose} />
+      {(!firstMrbCredential || !picking) && <Orientation name={me?.firstName ?? undefined} programName={programName} audience={audience} coachName={coachName} guided={guidedDemo} hasCredentials={mine.length > 0} onStart={goToChoose} />}
 
       {/* Adaptive next move, only once they have credentials (a new user starts from the picker below). */}
       {mine.length > 0 && <NextMoveBanner move={move} onCta={onNextMove} />}
@@ -367,14 +388,15 @@ export function PracticeHome() {
         </EditorialCard>
       )}
 
-      {picking && (
+      {(isMrbHub ? (mine.length > 0 && picking) || showFirstChooser : picking) && (
         <div id="choose-credentials">
           <EditorialCard accent className="p-6 space-y-4">
             <div>
               <Overline>{mine.length === 0 ? 'Start here' : 'Add a credential'}</Overline>
-              <h2 className="ed-h2 mt-1">{mine.length === 0 ? 'Where do you want to start?' : 'Choose another credential'}</h2>
+              <h2 id="choose-credentials-heading" tabIndex={firstMrbCredential ? -1 : undefined} className="ed-h2 mt-1">{firstMrbCredential ? 'Choose a credential that fits' : mine.length === 0 ? 'Where do you want to start?' : 'Choose another credential'}</h2>
               <p className="text-sm text-muted-foreground mt-2 max-w-2xl">{aud.chooseIntro}</p>
             </div>
+            {firstMrbCredential && choose.isError && <p role="alert" className="text-sm text-destructive">Your credential couldn’t be saved. Your situation is still here. Try adding the credential again.</p>}
             {available.length === 0 && <p className="text-sm text-muted-foreground">You have chosen every credential in this programme.</p>}
             {guidedLocked && (
               <div className="flex items-start gap-2 border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-800">
@@ -383,7 +405,7 @@ export function PracticeHome() {
               </div>
             )}
             <div className="space-y-2">
-              {available.map((c) => <ChooseRow key={c.id} cred={c} audience={audience} guided={guidedDemo} disabled={guidedLocked} onChoose={(justification) => choose.mutate({ credentialId: c.id, justification })} busy={choose.isPending} />)}
+              {available.map((c) => <ChooseRow key={c.id} cred={c} audience={audience} guided={guidedDemo} disabled={guidedLocked} firstSituation={firstMrbCredential ? situation.trim() : undefined} onChoose={(justification) => choose.mutate({ credentialId: c.id, justification })} busy={choose.isPending} />)}
             </div>
           </EditorialCard>
         </div>
@@ -469,7 +491,7 @@ export function PracticeHome() {
   );
 }
 
-function ChooseRow({ cred, audience, guided, onChoose, busy, disabled }: { cred: Credential; audience: Audience; guided: boolean; onChoose: (justification: string) => void; busy: boolean; disabled?: boolean }) {
+function ChooseRow({ cred, audience, guided, onChoose, busy, disabled, firstSituation }: { cred: Credential; audience: Audience; guided: boolean; onChoose: (justification: string) => void; busy: boolean; disabled?: boolean; firstSituation?: string }) {
   const [open, setOpen] = useState(false);
   const [why, setWhy] = useState('');
   const a = isMrbHub ? MRB_HUB_AUD : AUD[audience];
@@ -529,12 +551,14 @@ function ChooseRow({ cred, audience, guided, onChoose, busy, disabled }: { cred:
           )}
           {!guided && <p className="text-xs text-primary border-l-2 border-primary/40 pl-2.5">{outcome}</p>}
           <div>
-            <label className="text-xs font-medium">In a line, why does this fit your {a.chooseRowFit}?</label>
+            {firstSituation === undefined && <>
+              <label className="text-xs font-medium">In a line, why does this fit your {a.chooseRowFit}?</label>
             <textarea value={why} onChange={(e) => setWhy(e.target.value)} rows={2}
               placeholder={a.choosePlaceholder}
-              className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+                className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+            </> }
             <div className="flex justify-end mt-2">
-              <Button size="sm" disabled={!why.trim() || busy} onClick={() => onChoose(why.trim())} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Add this credential</Button>
+              <Button size="sm" disabled={!(firstSituation ?? why).trim() || busy} onClick={() => onChoose((firstSituation ?? why).trim())} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Add this credential</Button>
             </div>
           </div>
         </div>
