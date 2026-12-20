@@ -27,14 +27,17 @@ export function getPending(ccId?: string): Pending[] {
   }
 }
 
-export function addPending(p: Omit<Pending, 'id' | 'createdAt'>): Pending {
+export function addPending(p: Omit<Pending, 'id' | 'createdAt'>): Pending | null {
   const item: Pending = { ...p, id: `pend_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, createdAt: Date.now() };
   try {
-    const all = getPending();
-    all.push(item);
-    localStorage.setItem(QKEY, JSON.stringify(all));
-  } catch { /* ignore quota */ }
-  return item;
+    // Don't replace an unreadable queue, and don't report a successful save if storage is blocked.
+    const all = JSON.parse(localStorage.getItem(QKEY) || '[]');
+    if (!Array.isArray(all)) return null;
+    localStorage.setItem(QKEY, JSON.stringify([...all, item]));
+    return item;
+  } catch {
+    return null;
+  }
 }
 
 export function removePending(id: string) {

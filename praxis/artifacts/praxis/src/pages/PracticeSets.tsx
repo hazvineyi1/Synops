@@ -29,7 +29,14 @@ export function PracticeSets() {
   const [busy, setBusy] = useState(false);
   const isSuper = me?.role === 'super_admin';
 
-  const load = () => apiFetch<SetRow[]>('/practice/sets/mine').then(setSets).catch((e) => setErr(e instanceof Error ? e.message : 'Could not load your sets.'));
+  const load = async () => {
+    setErr(null);
+    try {
+      setSets(await apiFetch<SetRow[]>('/practice/sets/mine'));
+    } catch {
+      setErr('Could not load your learning sets. Try again. If the problem continues, sign in again or contact support.');
+    }
+  };
   useEffect(() => { load(); }, []);
 
   const createSet = async () => {
@@ -50,7 +57,12 @@ export function PracticeSets() {
         <p className="text-sm text-muted-foreground mt-1 max-w-2xl">Bring a real experience to a small group. The group helps you understand it by asking questions first, before anyone offers a theory. Everything is written, so you think across shifts and time zones, in your own time.</p>
       </div>
 
-      {err && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
+      {err && (
+        <div role="alert" className="space-y-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+          <p>{err}</p>
+          <Button type="button" size="sm" variant="outline" onClick={load}>Retry</Button>
+        </div>
+      )}
 
       {isSuper && (
         <div className="rounded-md border border-border p-4 bg-muted/30">

@@ -21,20 +21,28 @@ const MRB_PORTAL_URL = 'https://learningjourney.themrb.org.uk/auth';
 
 /** Offline capture: pending queue + connection status, flushed automatically when back online. */
 function useOffline(ccId: string, onSynced: () => void) {
+  const visiblePending = (id: string) => getPending(id).filter((item) => !isMrbHub || item.kind !== 'evidence');
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const [pending, setPending] = useState<Pending[]>(() => getPending(ccId));
+  const [pending, setPending] = useState<Pending[]>(() => visiblePending(ccId));
   const [flushing, setFlushing] = useState(false);
-  const refresh = useCallback(() => setPending(getPending(ccId)), [ccId]);
+  const flushInProgress = useRef(false);
+  const refresh = useCallback(() => setPending(visiblePending(ccId)), [ccId]);
   const flush = useCallback(async () => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    const items = getPending(ccId);
+    if (flushInProgress.current || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    // Keep any old pending evidence notes on the device, but do not let them block reflection sync.
+    const items = getPending(ccId).filter((item) => !isMrbHub || item.kind !== 'evidence');
     if (!items.length) { return; }
+    flushInProgress.current = true;
     setFlushing(true);
-    for (const it of items) {
-      try { await apiFetch(it.endpoint, { method: 'POST', body: JSON.stringify(it.payload) }); removePending(it.id); }
-      catch { break; } // likely offline again; stop and try later
+    try {
+      for (const it of items) {
+        try { await apiFetch(it.endpoint, { method: 'POST', body: JSON.stringify(it.payload) }); removePending(it.id); }
+        catch { break; } // likely offline again; stop and try later
+      }
+    } finally {
+      flushInProgress.current = false;
+      setFlushing(false); refresh(); onSynced();
     }
-    setFlushing(false); refresh(); onSynced();
   }, [ccId, refresh, onSynced]);
   useEffect(() => {
     const on = () => { setOnline(true); flush(); };
@@ -45,9 +53,11 @@ function useOffline(ccId: string, onSynced: () => void) {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, [flush]);
   const enqueue = useCallback((p: Omit<Pending, 'id' | 'createdAt' | 'ccId'>) => {
-    addPending({ ...p, ccId });
+    if (isMrbHub && p.kind === "evidence") return false;
+    if (!addPending({ ...p, ccId })) return false;
     refresh();
-    if (typeof navigator === 'undefined' || navigator.onLine) flush();
+    if (typeof navigator === 'undefined' || navigator.onLine) void flush();
+    return true;
   }, [ccId, refresh, flush]);
   return { online, pending, flushing, flush, enqueue };
 }
@@ -151,7 +161,8 @@ export function PracticeCanvas() {
   const { data: mine = [] } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
   const cc = mine.find((m) => m.id === id);
   const { data: reflections = [] } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
-  const { data: evidence = [] } = useQuery({ queryKey: ['practice-evidence', id], queryFn: () => apiFetch<Evidence[]>(`/practice/me/credentials/${id}/evidence`), enabled: !!id });
+  const { data: existingEvidence = [] } = useQuery({ queryKey: ['practice-evidence', id], queryFn: () => apiFetch<Evidence[]>(`/practice/me/credentials/${id}/evidence`), enabled: !!id && !isMrbHub });
+  const evidence = isMrbHub ? [] : existingEvidence;
 
   const invalidate = useCallback(() => { qc.invalidateQueries({ queryKey: ['practice-reflections', id] }); qc.invalidateQueries({ queryKey: ['practice-evidence', id] }); qc.invalidateQueries({ queryKey: ['practice-me'] }); }, [qc, id]);
   const off = useOffline(id, invalidate);
@@ -224,11 +235,13 @@ export function PracticeCanvas() {
 
       {(!off.online || off.pending.length > 0) && (
         <div className={`flex items-center justify-between gap-3 border p-3 text-sm ${off.online ? 'border-amber-500/30 bg-amber-500/5 text-amber-800' : 'border-muted bg-muted/40 text-muted-foreground'}`}>
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex items-center gap-2" role="status">
             {off.online ? <Clock className="h-4 w-4" /> : <CloudOff className="h-4 w-4" />}
             {off.online
               ? `${off.pending.length} change${off.pending.length === 1 ? '' : 's'} saved on your device, waiting to upload.`
-              : "You are offline. Keep working, your reflections and notes are saved on this device and will upload when you reconnect."}
+              : off.pending.length > 0
+                ? `You are offline. ${off.pending.length} change${off.pending.length === 1 ? ' is' : 's are'} saved on this device, not in the Hub yet.`
+                : 'You are offline. Use the save button to queue your work for when you reconnect.'}
           </span>
           {off.online && off.pending.length > 0 && (
             <Button size="sm" variant="outline" disabled={off.flushing} onClick={off.flush} className="gap-1.5 shrink-0 rounded-none">
@@ -292,7 +305,7 @@ export function PracticeCanvas() {
               </div>
               {stage.key === 'e' && (
                 <>
-                  <EvidencePanel id={id} evidence={evidence} readOnly={readOnly} onChange={invalidate} off={off} showList={false} />
+                  {!isMrbHub && <EvidencePanel id={id} evidence={evidence} readOnly={readOnly} onChange={invalidate} off={off} showList={false} />}
                   <ReflectionPanel key="e" id={id} reflections={reflections} readOnly={readOnly} onChange={invalidate} off={off} focusStages={['description']} showTimeline={false} heading="Describe what happened" starters={stage.starters} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} coachName={coachName} />
                 </>
               )}
@@ -325,7 +338,7 @@ export function PracticeCanvas() {
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
           {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
-          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} evidence={evidence} />}
+          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} />}
           {/* The gateway opens only when the cycle is whole. */}
           {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
@@ -700,6 +713,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
   const [stage, setStage] = useState(focusStages ? focusStages[0] : 'note');
   const [content, setContent] = useState(() => loadDraft(draftKey));
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   useEffect(() => { saveDraft(draftKey, content); }, [content, draftKey]);
   const endpoint = `/practice/me/credentials/${id}/reflections`;
   const pendingReflections = off.pending.filter((p) => p.kind === 'reflection');
@@ -710,14 +724,21 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
     const text = content.trim();
     if (!text) return;
     const payload = { stage, content: text, ...prov.read() };
+    const clearDraft = () => { setContent(''); saveDraft(draftKey, ''); prov.reset(); };
+    const queueDraft = () => {
+      if (off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage })) clearDraft();
+      else setSaveError(true);
+    };
+    setSaveError(false);
     setBusy(true);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage });
-      setContent(''); saveDraft(draftKey, ''); prov.reset(); setBusy(false); return;
-    }
-    try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); setContent(''); saveDraft(draftKey, ''); prov.reset(); onChange(); onLearnerWrote?.(text); }
-    catch { off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage }); setContent(''); saveDraft(draftKey, ''); prov.reset(); }
-    finally { setBusy(false); }
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) { queueDraft(); return; }
+      try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); }
+      catch { queueDraft(); return; }
+      clearDraft();
+      onChange();
+      onLearnerWrote?.(text);
+    } finally { setBusy(false); }
   };
 
   return (
@@ -776,6 +797,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
           <textarea value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..."
             className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <AnonymityNote />
+          {saveError && <p role="alert" className="text-sm text-destructive">This reflection could not be saved. Your text is still here. Copy it before leaving, or try saving again.</p>}
           <div className="flex justify-end">
             <Button size="sm" disabled={!content.trim() || busy} onClick={submitReflection} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Add to reflection</Button>
           </div>
@@ -800,13 +822,20 @@ function EvidencePanel({ id, evidence, readOnly, onChange, off, showList = true 
   const submitEvidence = async () => {
     const payload = { kind, title: title.trim() || null, body: kind === 'text' ? body.trim() : null, url: kind === 'link' ? url.trim() : null };
     const display = title.trim() || (kind === 'link' ? url.trim() : body.trim());
+    const clearFields = () => { setTitle(''); setBody(''); setUrl(''); };
+    const queueNote = () => {
+      if (off.enqueue({ kind: 'evidence', endpoint, payload, display })) clearFields();
+      else setErr('This note could not be saved. Your text is still here. Copy it before leaving, or try saving again.');
+    };
+    setErr(null);
     setBusy(true);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      off.enqueue({ kind: 'evidence', endpoint, payload, display }); setTitle(''); setBody(''); setUrl(''); setBusy(false); return;
-    }
-    try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); setTitle(''); setBody(''); setUrl(''); onChange(); }
-    catch { off.enqueue({ kind: 'evidence', endpoint, payload, display }); setTitle(''); setBody(''); setUrl(''); }
-    finally { setBusy(false); }
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) { queueNote(); return; }
+      try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); }
+      catch { queueNote(); return; }
+      clearFields();
+      onChange();
+    } finally { setBusy(false); }
   };
   const del = useMutation({ mutationFn: (eid: string) => apiFetch(`/practice/me/evidence/${eid}`, { method: 'DELETE' }), onSuccess: onChange });
 
@@ -1021,10 +1050,11 @@ function ExemplarShare({ id }: { id: string }) {
 /**
  * MRB hub only. Submission and review sit with MRB, in its own portal. This card says so plainly,
  * offers MRB's three gateways as a self-check (published in the programme handbook), and copies the
- * candidate's own reflections and evidence as plain text so they can bring them into the portal.
+ * candidate's own reflections as plain text. Evidence files are attached only in the official portal.
  */
-function MrbHandover({ title, reflections, evidence }: { title: string; reflections: Reflection[]; evidence: Evidence[] }) {
+function MrbHandover({ title, reflections }: { title: string; reflections: Reflection[] }) {
   const [copied, setCopied] = useState(false);
+  const [showText, setShowText] = useState(false);
   const text = () => {
     const lines: string[] = [title, ''];
     if (reflections.length) {
@@ -1032,18 +1062,14 @@ function MrbHandover({ title, reflections, evidence }: { title: string; reflecti
       for (const r of reflections) lines.push(`${stageLabel(r.stage)} (${new Date(r.created_at).toLocaleDateString()}): ${r.content}`);
       lines.push('');
     }
-    if (evidence.length) {
-      lines.push('Evidence');
-      for (const e of evidence) lines.push(`- ${[e.title, e.body, e.url].filter(Boolean).join(' | ')}`);
-    }
     return lines.join('\n');
   };
-  const copy = async () => { try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { /* clipboard blocked */ } };
-  const empty = reflections.length === 0 && evidence.length === 0;
+  const copy = async () => { try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { setShowText(true); } };
+  const empty = reflections.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
       <div className="ed-overline text-muted-foreground">Taking it to MRB</div>
-      <p className="text-sm">When your portfolio is ready, you submit it through MRB&apos;s own portal. Submission and review happen there, not in this hub.</p>
+      <p className="text-sm">When you’re ready, copy your portfolio text. In MRB’s portal, paste the text and attach evidence from your device. MRB receives and reviews your submission there.</p>
       <div className="text-sm space-y-1.5">
         <div className="text-xs font-medium text-muted-foreground">Check your work against MRB&apos;s three gateways</div>
         <div>1. A relevant activity from your practice</div>
@@ -1052,11 +1078,13 @@ function MrbHandover({ title, reflections, evidence }: { title: string; reflecti
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button asChild size="sm" className="gap-1.5 rounded-none">
-          <a href={MRB_PORTAL_URL} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open MRB&apos;s portal to upload</a>
+          <a href={MRB_PORTAL_URL} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open MRB&apos;s portal</a>
         </Button>
-        <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy my reflections and evidence'}</Button>
-        <span className="text-xs text-muted-foreground">{empty ? 'Nothing to copy yet.' : 'Paste them into MRB\'s portal and shape them into your submission.'}</span>
+        <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy portfolio text'}</Button>
+        {!empty && <Button size="sm" variant="outline" aria-expanded={showText} onClick={() => setShowText((shown) => !shown)}>{showText ? 'Hide portfolio text' : 'Show text to copy manually'}</Button>}
       </div>
+      {copied && <p role="status" className="text-sm">Portfolio text copied.</p>}
+      {showText && <label className="block text-sm">Portfolio text<textarea className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
     </Card>
   );
 }
