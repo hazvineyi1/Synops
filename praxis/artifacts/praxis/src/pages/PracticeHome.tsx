@@ -256,12 +256,12 @@ function StageDots({ lit }: { lit: Record<string, boolean> }) {
 // never promises submission, review or a verifiable credential here.
 const MRB_HUB_AUD = {
   ...AUD.leadership,
-  goal: 'This is your space to make sense of your practice. Choose the credential you are working on, bring something real from your work, and reflect on it with your coach over time. Everything you write and gather is kept here for you to draw on. When your portfolio is ready, you submit it to MRB through MRB\'s own portal, as your programme handbook explains.',
+  goal: 'This is your space to make sense of your practice. Choose the credential you are working on, bring something real from your work, and reflect on it with your coach over time. Save your reflections here. When your portfolio is ready, submit it and attach your evidence in MRB\'s own portal, as your programme handbook explains.',
   steps: (coach: string) => [
     ['Choose what you are working on', 'Pick the credential you are working towards, and say in a line why it fits your practice.'],
     ['Do the work', 'Use something real from your practice, from the last six months if you like. Use roles, not names.'],
     [`Reflect with ${coach}`, 'Your coach asks rather than tells, helping you see what happened for you and for the people around you.'],
-    ['Take it to MRB', 'When you are ready, prepare your portfolio from what you have gathered here and submit it through MRB\'s portal. Submission and review happen there, not here.'],
+    ['Take it to MRB', 'Copy your portfolio text, then submit it and attach your evidence in MRB\'s portal.'],
   ] as [string, string][],
 };
 

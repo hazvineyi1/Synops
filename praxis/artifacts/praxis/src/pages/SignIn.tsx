@@ -4,6 +4,7 @@ import { startAuthentication } from "@simplewebauthn/browser";
 import { useSession } from "@/context/SessionContext";
 import { usePublicBrandByHost } from "@/context/ThemeProvider";
 import { apiFetch, API } from "@/lib/api";
+import { isMrbHub } from "@/lib/hub";
 
 const METHOD_LABELS: Record<string, string> = {
   totp: "Authenticator app",
@@ -96,7 +97,7 @@ export function SignInPage() {
           setBusy(false);
           return;
         }
-        setLocation("/dashboard");
+        setLocation(isMrbHub ? "/" : "/dashboard");
         return;
       }
 
@@ -104,7 +105,7 @@ export function SignInPage() {
       const method = chosen === "totp" ? "" : chosen; // totp uses the default code path
       const result = await signIn(email, password, { method, code: code.trim() });
       if (result.mfaRequired) { setBusy(false); return; }
-      setLocation("/dashboard");
+      setLocation(isMrbHub ? "/" : "/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign in failed.");
       setBusy(false);
@@ -139,7 +140,7 @@ export function SignInPage() {
       if (!res.ok) throw new Error(body.error ?? "Could not start the passkey.");
       const assertion = await startAuthentication({ optionsJSON: body.options });
       const result = await signIn(email, password, { method: "passkey", assertion });
-      if (!result.mfaRequired) setLocation("/dashboard");
+      if (!result.mfaRequired) setLocation(isMrbHub ? "/" : "/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Passkey sign-in failed.");
     } finally { setMfaBusy(false); }

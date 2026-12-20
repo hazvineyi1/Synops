@@ -69,8 +69,8 @@ function OverviewTab({ go }: { go: (t: string) => void }) {
         <Stat label="Active in the last 7 days" value={data.active7} />
         <Stat label="Quiet for 14 days or more" value={data.inactive14} hint="Candidates for a nudge" />
         <Stat label="Credentials chosen" value={data.chosen} />
-        <Stat label="Waiting in MRB's portal" value={data.submitted} hint="Marked submitted here" />
-        <Stat label="Reviewed" value={data.reviewed} />
+        <Stat label="Learner marked as submitted" value={data.submitted} hint="Not confirmed by the MRB portal" />
+        <Stat label="Hub records marked reviewed" value={data.reviewed} hint="Official review is in the MRB portal" />
         <Stat label="Learners without a tutor" value={data.learnersWithoutTutor} />
       </div>
     </div>
@@ -196,9 +196,9 @@ function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => 
       <p className="text-sm text-muted-foreground">Sorted with the quietest learners first. "Submitted" counts credentials a learner has marked as handed over; review itself happens in MRB's portal.</p>
       <Card className="rounded-none overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="text-left text-xs text-muted-foreground"><tr><th className="p-3">Learner</th><th>Last activity</th><th>Credentials</th><th>Reflections</th><th>Evidence</th><th>Plan approved</th><th>Submitted</th><th>Tutor</th><th></th></tr></thead>
+          <thead className="text-left text-xs text-muted-foreground"><tr><th className="p-3">Learner</th><th>Last activity</th><th>Credentials</th><th>Reflections</th><th>Plan approved</th><th>Submitted</th><th>Tutor</th><th></th></tr></thead>
           <tbody>
-            {isLoading && <tr><td className="p-3" colSpan={9}><Loader2 className="h-4 w-4 animate-spin" /></td></tr>}
+            {isLoading && <tr><td className="p-3" colSpan={8}><Loader2 className="h-4 w-4 animate-spin" /></td></tr>}
             {data.map((l) => {
               const d = daysAgo(l.lastActivity);
               return (
@@ -206,11 +206,11 @@ function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => 
                   <tr className="border-t cursor-pointer hover:bg-muted/40" onClick={() => setOpen(open === l.id ? null : l.id)}>
                     <td className="p-3"><div className="font-medium">{name(l)}</div><div className="text-xs text-muted-foreground">{l.status === 'pending' ? 'Waiting for approval' : l.email}</div></td>
                     <td>{d === null ? 'Never' : d === 0 ? 'Today' : `${d} days ago`}{d !== null && d >= 14 && <Badge variant="outline" className="ml-2">Quiet</Badge>}</td>
-                    <td>{l.credentials}</td><td>{l.reflections}</td><td>{l.evidence}</td><td>{l.plansApproved}/{l.credentials}</td><td>{l.submitted + l.reviewed}</td><td>{l.tutors ?? <span className="text-muted-foreground">None</span>}</td>
+                    <td>{l.credentials}</td><td>{l.reflections}</td><td>{l.plansApproved}/{l.credentials}</td><td>{l.submitted + l.reviewed}</td><td>{l.tutors ?? <span className="text-muted-foreground">None</span>}</td>
                     <td className="pr-3"><Button size="sm" variant="outline" className="rounded-none" onClick={(e) => { e.stopPropagation(); onMessage(l.id, name(l)); }}>Message</Button></td>
                   </tr>
                   {open === l.id && (
-                    <tr className="bg-muted/30"><td colSpan={9} className="p-4">
+                    <tr className="bg-muted/30"><td colSpan={8} className="p-4">
                       {detail.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : detail.data && (
                         <div className="grid md:grid-cols-2 gap-4">
                           <div className="space-y-2">
@@ -219,7 +219,7 @@ function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => 
                             {detail.data.credentials.map((c: any) => (
                               <div key={c.id} className="text-sm border p-2 bg-background">
                                 <div className="font-medium">{c.title}</div>
-                                <div className="text-xs text-muted-foreground">Status: {c.status} · {c.reflections} reflections · {c.evidence} evidence · gateways {c.gateways.map((g: boolean) => (g ? '✓' : '·')).join(' ')} · plan {c.planApprovedAt ? 'approved' : 'not yet approved'}</div>
+                                <div className="text-xs text-muted-foreground">Status: {c.status} · {c.reflections} reflections · gateways {c.gateways.map((g: boolean) => (g ? '✓' : '·')).join(' ')} · plan {c.planApprovedAt ? 'approved' : 'not yet approved'}</div>
                               </div>
                             ))}
                           </div>
