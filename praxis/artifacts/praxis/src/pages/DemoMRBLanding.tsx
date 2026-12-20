@@ -153,6 +153,17 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
                 ? "This is your space to make sense of your practice: reflect on real work over time, with MRB's Framework for Advanced Leadership Practice beside you."
                 : "This demo shows how a leader turns real work into a recognised Practice Credential, assessed against MRB's Framework for Advanced Leadership Practice."}
             </p>
+            {hub && (
+              <section aria-labelledby="mrb-account-setup" style={{ maxWidth: 620, marginTop: 26, padding: "16px 18px", border: "1px solid #a3afa6", borderRadius: 8 }}>
+                <h2 id="mrb-account-setup" style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>Set up your account</h2>
+                <p style={{ margin: "7px 0 0", fontSize: 15, lineHeight: 1.6 }}>
+                  First time here? Open your Hub invitation email and choose <strong>Set your password</strong>. Create a password, then return here to sign in.
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: 13, color: "#e5e5e5", lineHeight: 1.6 }}>
+                  No invitation? Check your junk folder or contact your programme administrator.
+                </p>
+              </section>
+            )}
             <div style={{ marginTop: 28, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 14 }}>
               <button
                 onClick={enter}
@@ -169,7 +180,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
             </div>
             <p style={{ fontSize: 13, color: "#cfcfcf", marginTop: 12, maxWidth: 620 }}>
               {hub
-                ? "Use the email address MRB invited you with. First time here? Choose Forgot password on the sign-in page to set yours."
+                ? "Already set a password? Sign in with the email address you were invited with."
                 : "No sign-up. You enter as Chanda Mulenga, a composite candidate with credentials at different stages. Nothing you do is recorded against a real account."}
             </p>
             {error && <p style={{ fontSize: 13, color: "#fca5a5", marginTop: 8 }}>{error}</p>}
