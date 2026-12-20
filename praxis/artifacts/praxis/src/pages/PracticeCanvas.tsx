@@ -25,18 +25,24 @@ function useOffline(ccId: string, onSynced: () => void) {
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pending, setPending] = useState<Pending[]>(() => visiblePending(ccId));
   const [flushing, setFlushing] = useState(false);
+  const flushInProgress = useRef(false);
   const refresh = useCallback(() => setPending(visiblePending(ccId)), [ccId]);
   const flush = useCallback(async () => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (flushInProgress.current || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
     // Keep any old pending evidence notes on the device, but do not let them block reflection sync.
     const items = getPending(ccId).filter((item) => !isMrbHub || item.kind !== 'evidence');
     if (!items.length) { return; }
+    flushInProgress.current = true;
     setFlushing(true);
-    for (const it of items) {
-      try { await apiFetch(it.endpoint, { method: 'POST', body: JSON.stringify(it.payload) }); removePending(it.id); }
-      catch { break; } // likely offline again; stop and try later
+    try {
+      for (const it of items) {
+        try { await apiFetch(it.endpoint, { method: 'POST', body: JSON.stringify(it.payload) }); removePending(it.id); }
+        catch { break; } // likely offline again; stop and try later
+      }
+    } finally {
+      flushInProgress.current = false;
+      setFlushing(false); refresh(); onSynced();
     }
-    setFlushing(false); refresh(); onSynced();
   }, [ccId, refresh, onSynced]);
   useEffect(() => {
     const on = () => { setOnline(true); flush(); };
@@ -47,10 +53,11 @@ function useOffline(ccId: string, onSynced: () => void) {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, [flush]);
   const enqueue = useCallback((p: Omit<Pending, 'id' | 'createdAt' | 'ccId'>) => {
-    if (isMrbHub && p.kind === "evidence") return;
-    addPending({ ...p, ccId });
+    if (isMrbHub && p.kind === "evidence") return false;
+    if (!addPending({ ...p, ccId })) return false;
     refresh();
-    if (typeof navigator === 'undefined' || navigator.onLine) flush();
+    if (typeof navigator === 'undefined' || navigator.onLine) void flush();
+    return true;
   }, [ccId, refresh, flush]);
   return { online, pending, flushing, flush, enqueue };
 }
@@ -228,11 +235,13 @@ export function PracticeCanvas() {
 
       {(!off.online || off.pending.length > 0) && (
         <div className={`flex items-center justify-between gap-3 border p-3 text-sm ${off.online ? 'border-amber-500/30 bg-amber-500/5 text-amber-800' : 'border-muted bg-muted/40 text-muted-foreground'}`}>
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex items-center gap-2" role="status">
             {off.online ? <Clock className="h-4 w-4" /> : <CloudOff className="h-4 w-4" />}
             {off.online
               ? `${off.pending.length} change${off.pending.length === 1 ? '' : 's'} saved on your device, waiting to upload.`
-              : "You are offline. Keep working, your reflections and notes are saved on this device and will upload when you reconnect."}
+              : off.pending.length > 0
+                ? `You are offline. ${off.pending.length} change${off.pending.length === 1 ? ' is' : 's are'} saved on this device, not in the Hub yet.`
+                : 'You are offline. Use the save button to queue your work for when you reconnect.'}
           </span>
           {off.online && off.pending.length > 0 && (
             <Button size="sm" variant="outline" disabled={off.flushing} onClick={off.flush} className="gap-1.5 shrink-0 rounded-none">
@@ -704,6 +713,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
   const [stage, setStage] = useState(focusStages ? focusStages[0] : 'note');
   const [content, setContent] = useState(() => loadDraft(draftKey));
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   useEffect(() => { saveDraft(draftKey, content); }, [content, draftKey]);
   const endpoint = `/practice/me/credentials/${id}/reflections`;
   const pendingReflections = off.pending.filter((p) => p.kind === 'reflection');
@@ -714,14 +724,21 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
     const text = content.trim();
     if (!text) return;
     const payload = { stage, content: text, ...prov.read() };
+    const clearDraft = () => { setContent(''); saveDraft(draftKey, ''); prov.reset(); };
+    const queueDraft = () => {
+      if (off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage })) clearDraft();
+      else setSaveError(true);
+    };
+    setSaveError(false);
     setBusy(true);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage });
-      setContent(''); saveDraft(draftKey, ''); prov.reset(); setBusy(false); return;
-    }
-    try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); setContent(''); saveDraft(draftKey, ''); prov.reset(); onChange(); onLearnerWrote?.(text); }
-    catch { off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage }); setContent(''); saveDraft(draftKey, ''); prov.reset(); }
-    finally { setBusy(false); }
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) { queueDraft(); return; }
+      try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); }
+      catch { queueDraft(); return; }
+      clearDraft();
+      onChange();
+      onLearnerWrote?.(text);
+    } finally { setBusy(false); }
   };
 
   return (
@@ -780,6 +797,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
           <textarea value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..."
             className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <AnonymityNote />
+          {saveError && <p role="alert" className="text-sm text-destructive">This reflection could not be saved. Your text is still here. Copy it before leaving, or try saving again.</p>}
           <div className="flex justify-end">
             <Button size="sm" disabled={!content.trim() || busy} onClick={submitReflection} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Add to reflection</Button>
           </div>
@@ -804,13 +822,20 @@ function EvidencePanel({ id, evidence, readOnly, onChange, off, showList = true 
   const submitEvidence = async () => {
     const payload = { kind, title: title.trim() || null, body: kind === 'text' ? body.trim() : null, url: kind === 'link' ? url.trim() : null };
     const display = title.trim() || (kind === 'link' ? url.trim() : body.trim());
+    const clearFields = () => { setTitle(''); setBody(''); setUrl(''); };
+    const queueNote = () => {
+      if (off.enqueue({ kind: 'evidence', endpoint, payload, display })) clearFields();
+      else setErr('This note could not be saved. Your text is still here. Copy it before leaving, or try saving again.');
+    };
+    setErr(null);
     setBusy(true);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      off.enqueue({ kind: 'evidence', endpoint, payload, display }); setTitle(''); setBody(''); setUrl(''); setBusy(false); return;
-    }
-    try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); setTitle(''); setBody(''); setUrl(''); onChange(); }
-    catch { off.enqueue({ kind: 'evidence', endpoint, payload, display }); setTitle(''); setBody(''); setUrl(''); }
-    finally { setBusy(false); }
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) { queueNote(); return; }
+      try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); }
+      catch { queueNote(); return; }
+      clearFields();
+      onChange();
+    } finally { setBusy(false); }
   };
   const del = useMutation({ mutationFn: (eid: string) => apiFetch(`/practice/me/evidence/${eid}`, { method: 'DELETE' }), onSuccess: onChange });
 

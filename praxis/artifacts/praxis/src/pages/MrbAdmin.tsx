@@ -25,7 +25,10 @@ type Settings = { gradebookEnabled: boolean; gradingMode: string; gradingModes: 
 
 const name = (p: { firstName: string | null; lastName: string | null; email: string }) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.email;
 const when = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never');
-const daysAgo = (d: string | null) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 86400000) : null);
+const daysAgo = (d: string | null) => {
+  const time = d ? Date.parse(d) : NaN;
+  return Number.isFinite(time) ? Math.max(0, Math.floor((Date.now() - time) / 86_400_000)) : null;
+};
 const GRADING_LABEL: Record<string, string> = { points: 'Points', pass_fail: 'Pass or fail', complete_incomplete: 'Complete or incomplete' };
 const AUDIENCE_LABEL: Record<string, string> = { one: 'One person', all_learners: 'All learners', all_tutors: 'All tutors', inactive_learners: 'Learners quiet for 14 days', tutees_of: "A tutor's learners" };
 
@@ -201,16 +204,23 @@ function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => 
             {isLoading && <tr><td className="p-3" colSpan={8}><Loader2 className="h-4 w-4 animate-spin" /></td></tr>}
             {data.map((l) => {
               const d = daysAgo(l.lastActivity);
+              const expanded = open === l.id;
+              const toggleDetails = () => setOpen(expanded ? null : l.id);
               return (
                 <React.Fragment key={l.id}>
-                  <tr className="border-t cursor-pointer hover:bg-muted/40" onClick={() => setOpen(open === l.id ? null : l.id)}>
-                    <td className="p-3"><div className="font-medium">{name(l)}</div><div className="text-xs text-muted-foreground">{l.status === 'pending' ? 'Waiting for approval' : l.email}</div></td>
+                  <tr className="border-t cursor-pointer hover:bg-muted/40" onClick={toggleDetails}>
+                    <td className="p-3">
+                      <button type="button" className="font-medium text-left underline-offset-4 hover:underline focus-visible:underline"
+                        aria-expanded={expanded} aria-controls={expanded ? `mrb-learner-${l.id}` : undefined}
+                        onClick={(event) => { event.stopPropagation(); toggleDetails(); }}>{name(l)}</button>
+                      <div className="text-xs text-muted-foreground">{l.status === 'pending' ? 'Waiting for approval' : l.email}</div>
+                    </td>
                     <td>{d === null ? 'Never' : d === 0 ? 'Today' : `${d} days ago`}{d !== null && d >= 14 && <Badge variant="outline" className="ml-2">Quiet</Badge>}</td>
                     <td>{l.credentials}</td><td>{l.reflections}</td><td>{l.plansApproved}/{l.credentials}</td><td>{l.submitted + l.reviewed}</td><td>{l.tutors ?? <span className="text-muted-foreground">None</span>}</td>
                     <td className="pr-3"><Button size="sm" variant="outline" className="rounded-none" onClick={(e) => { e.stopPropagation(); onMessage(l.id, name(l)); }}>Message</Button></td>
                   </tr>
-                  {open === l.id && (
-                    <tr className="bg-muted/30"><td colSpan={8} className="p-4">
+                  {expanded && (
+                    <tr id={`mrb-learner-${l.id}`} className="bg-muted/30"><td colSpan={8} className="p-4">
                       {detail.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : detail.data && (
                         <div className="grid md:grid-cols-2 gap-4">
                           <div className="space-y-2">
