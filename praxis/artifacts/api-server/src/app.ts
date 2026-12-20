@@ -87,16 +87,37 @@ app.use((req, res, next) => {
 // swap for a shared store (Redis) before horizontal scaling. Auth/impersonation paths are throttled
 // hard against credential stuffing; the broad /api limit is a generous DoS backstop that will not
 // trip a normal dashboard.
+// A whole cohort in one room shares one public address, so the auth limiter counts only FAILED
+// attempts (a wrong password, a bad code), and never the "who am I" check every page load makes.
+// Before this, 30 page loads from one office or workshop wifi in 15 minutes signed everybody out.
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  skip: (req) => req.method === "GET" && req.path === "/me",
   message: { error: "Too many attempts. Please wait a few minutes and try again." },
 });
+// Signed-in traffic is counted per session, not per address, for the same shared-wifi reason.
+const sessionKey = (req: Request): string => {
+  const tok = (req as Request & { cookies?: Record<string, string> }).cookies?.praxis_session;
+  return tok ? `s:${tok}` : `ip:${req.ip ?? ""}`;
+};
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000, limit: 1000, standardHeaders: "draft-7", legacyHeaders: false,
+  keyGenerator: sessionKey,
   // Exempt the health/identity probes: /api/readyz is this service's Railway
   // healthcheck, so it must never be rate-limited, a traffic spike would
   // otherwise 429 the probe and get an otherwise-healthy instance restarted at
   // the worst possible moment. (req.originalUrl is the full path across the /api mount.)
+  skip: (req) => {
+    const p = req.originalUrl.split("?")[0];
+    return p === "/api/healthz" || p === "/api/readyz" || p === "/api/version";
+  },
+  message: { error: "Rate limit exceeded. Slow down and retry shortly." },
+});
+// Per-address backstop, set high enough for a full cohort on one wifi, so a caller cannot dodge the
+// per-session limit above by sending a fresh made-up session cookie with every request.
+const addressLimiter = rateLimit({
+  windowMs: 60 * 1000, limit: 6000, standardHeaders: false, legacyHeaders: false,
   skip: (req) => {
     const p = req.originalUrl.split("?")[0];
     return p === "/api/healthz" || p === "/api/readyz" || p === "/api/version";
@@ -145,6 +166,7 @@ app.use(express.urlencoded({ extended: true }));
 // Throttle the auth + (dev) impersonation surfaces hardest, then a broad backstop over all of /api.
 app.use("/api/auth", authLimiter);
 app.use("/api/dev", authLimiter);
+app.use("/api", addressLimiter);
 app.use("/api", apiLimiter);
 
 // Self-monitoring: count requests + 5xx per response for the health dashboard.
@@ -275,7 +297,15 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   // Report to Sentry (no-op unless SENTRY_DSN is configured) so 500s are visible in production.
   captureError(err, { url: req.originalUrl, method: req.method });
   if (res.headersSent) return;
-  res.status(500).json({ error: "Internal server error", detail: message });
+  // Client mistakes the body parser catches (broken JSON, a body over the size limit) are the
+  // caller's fault: answer with their own 4xx, not a 500.
+  const status = (err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode;
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    res.status(status).json({ error: status === 413 ? "That is too large to send." : "The request could not be read." });
+    return;
+  }
+  // Never show internal error text (it can include database queries) outside development.
+  res.status(500).json({ error: "Internal server error", ...(process.env.NODE_ENV === "production" ? {} : { detail: message }) });
 });
 
 export default app;

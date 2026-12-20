@@ -158,3 +158,30 @@ export async function recordActivity(userId: string, kind: string, candidateCred
     logger.warn({ err }, "usage: could not record an activity event");
   }
 }
+
+// ── Per-person AI allowance ──────────────────────────────────────────────────────────────────────
+// A signed-in person (or a script holding their session) could otherwise call the coach hundreds of
+// times a minute on the Synops key. Generous for real reflection, which is a question every minute
+// or two at most. Platform owners are exempt so support and previews are never blocked.
+const AI_PER_HOUR = Number(process.env.AI_USER_LIMIT_PER_HOUR) || 60;
+const AI_PER_DAY = Number(process.env.AI_USER_LIMIT_PER_DAY) || 300;
+const aiCalls = new Map<string, number[]>();
+
+export class AiAllowanceError extends Error {
+  status = 429;
+  constructor() { super("Mutale needs a short break. You have asked a lot of questions in a short time; please come back in a little while."); }
+}
+
+/** Throws AiAllowanceError when the person making the current request is over their allowance. */
+export function checkAiAllowance(): void {
+  const req = store.getStore()?.req as (Request & { userId?: string; dbUser?: { role?: string } }) | undefined;
+  const uid = req?.userId;
+  if (!uid || req?.dbUser?.role === "super_admin") return;
+  const now = Date.now();
+  const recent = (aiCalls.get(uid) ?? []).filter((t) => now - t < 86_400_000);
+  const lastHour = recent.filter((t) => now - t < 3_600_000).length;
+  if (lastHour >= AI_PER_HOUR || recent.length >= AI_PER_DAY) { aiCalls.set(uid, recent); throw new AiAllowanceError(); }
+  recent.push(now);
+  aiCalls.set(uid, recent);
+  if (aiCalls.size > 5000) for (const [k, v] of aiCalls) if (!v.some((t) => now - t < 86_400_000)) aiCalls.delete(k);
+}

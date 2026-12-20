@@ -4,10 +4,11 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
 import { anthropic as rawAnthropic } from "@workspace/integrations-anthropic-ai";
-import { usageContext, recordAiUsage, recordActivity, ensureUsageTables } from "../lib/hubUsage";
+import { usageContext, recordAiUsage, recordActivity, ensureUsageTables, checkAiAllowance, AiAllowanceError } from "../lib/hubUsage";
 import { practiceCoachPersona } from "../lib/mrbCoach";
 import { PHENOMENA, EXCLUDED_FRAMEWORKS, phenomenonById, lensById, catalogueForMatcher } from "../lib/practiceLibrary";
 import { logAudit } from "../lib/audit";
+import { logger } from "../lib/logger";
 import { FRAMEWORK_COMPETENCIES, FRAMEWORK_VERSION, LEGACY_CODE_TO_FRAMEWORK, ZIMBABWE_PROGRAMME, ZIMBABWE_NOTES } from "../lib/mrbFramework";
 import { uploadObject, storageEnabled } from "../lib/supabaseStorage";
 import { hubMode } from "../lib/hub";
@@ -37,12 +38,22 @@ router.use(usageContext);
 const anthropic = {
   messages: {
     create: (async (params: Parameters<typeof rawAnthropic.messages.create>[0], opts?: Parameters<typeof rawAnthropic.messages.create>[1]) => {
+      checkAiAllowance();
       const msg = await rawAnthropic.messages.create(params, opts);
       void recordAiUsage(msg as Parameters<typeof recordAiUsage>[0], (params as { model?: string }).model);
       return msg;
     }) as typeof rawAnthropic.messages.create,
   },
 };
+
+
+/** Answer a failed AI call: the allowance message when the person is over it, otherwise a plain
+ *  message (the provider's own error text, which can name keys or limits, is logged, never shown). */
+function aiFail(res: import("express").Response, err: unknown, fallback: string) {
+  if (err instanceof AiAllowanceError) { res.status(429).json({ error: err.message }); return; }
+  logger.warn({ err }, "practice: AI call failed");
+  res.status(502).json({ error: `${fallback}. Please try again in a moment.` });
+}
 
 export const PRACTICE_DDL = `
 CREATE TABLE IF NOT EXISTS practice_credentials (
@@ -533,8 +544,13 @@ router.post("/practice/me/credentials", requireAuth, async (req, res) => {
   const uid = req.userId!;
   const { credentialId, justification, sort } = req.body ?? {};
   if (!credentialId) { res.status(400).json({ error: "credentialId is required" }); return; }
-  const cred = await rows<{ partner_id: string }>(sql`SELECT partner_id FROM practice_credentials WHERE id = ${credentialId} LIMIT 1`);
+  if (typeof credentialId !== "string") { res.status(400).json({ error: "credentialId is required" }); return; }
+  const cred = await rows<{ partner_id: string; published: boolean | null }>(sql`SELECT partner_id, published FROM practice_credentials WHERE id = ${credentialId} LIMIT 1`);
   if (!cred[0]) { res.status(404).json({ error: "Credential not found" }); return; }
+  // In the Hub a candidate can only take up a credential MRB has published, in MRB's own catalogue.
+  if (hubMode() === "mrb" && (cred[0].published === false || cred[0].partner_id !== (await partnerOf(req)))) {
+    res.status(404).json({ error: "Credential not found" }); return;
+  }
   const inserted = await rows(sql`
     INSERT INTO candidate_credentials (candidate_id, credential_id, partner_id, sort, justification, status)
     VALUES (${uid}, ${credentialId}, ${cred[0].partner_id}, ${Number(sort) || 0}, ${justification ?? null}, 'chosen')
@@ -551,10 +567,12 @@ router.patch("/practice/me/credentials/:id", requireAuth, async (req, res) => {
     SELECT id, sequence_locked FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
   const { sort, justification, selfG1, selfG2, selfG3, lockSequence, start } = req.body ?? {};
+  if (sort != null && !Number.isFinite(Number(sort))) { res.status(400).json({ error: "sort must be a number" }); return; }
+  if (justification != null && typeof justification !== "string") { res.status(400).json({ error: "justification must be text" }); return; }
   await db.execute(sql`
     UPDATE candidate_credentials SET
-      sort = COALESCE(${sort ?? null}, sort),
-      justification = COALESCE(${justification ?? null}, justification),
+      sort = COALESCE(${sort == null ? null : Math.round(Number(sort))}, sort),
+      justification = COALESCE(${justification == null ? null : String(justification).slice(0, 4000)}, justification),
       self_g1 = COALESCE(${typeof selfG1 === "boolean" ? selfG1 : null}, self_g1),
       self_g2 = COALESCE(${typeof selfG2 === "boolean" ? selfG2 : null}, self_g2),
       self_g3 = COALESCE(${typeof selfG3 === "boolean" ? selfG3 : null}, self_g3),
@@ -1481,7 +1499,7 @@ router.post("/practice/twin/synthesis", requireAuth, async (req, res) => {
     if (!parsed) { res.status(502).json({ error: "Could not synthesise your signature." }); return; }
     res.json(parsed);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Synthesis unavailable" });
+    aiFail(res, err, "Synthesis unavailable");
   }
 });
 
@@ -1610,7 +1628,7 @@ router.post("/practice/portfolio/:id/prescreen", requireAuth, async (req, res) =
     if (!parsed) { res.status(502).json({ error: "Could not parse the pre-screen." }); return; }
     res.json(parsed);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Pre-screen unavailable" });
+    aiFail(res, err, "Pre-screen unavailable");
   }
 });
 
@@ -1817,7 +1835,7 @@ router.post("/practice/coach", requireAuth, async (req, res) => {
     }
     res.json({ reply });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 
@@ -1845,7 +1863,7 @@ router.post("/practice/coach/observe", requireAuth, async (req, res) => {
     await saveCoachMsg(candidateCredentialId, "eve", reply, "observation");
     res.json({ reply, offerAnalysis });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 
@@ -1860,7 +1878,7 @@ router.post("/practice/coach/analysis", requireAuth, async (req, res) => {
     await saveCoachMsg(candidateCredentialId, "eve", reply, "analysis");
     res.json({ reply });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 
@@ -1886,7 +1904,7 @@ router.post("/practice/coach/capture", requireAuth, async (req, res) => {
     const captures = await coachCapture(messages, existing, ctx.context, coachName, focusStage ? String(focusStage) : undefined);
     res.json({ captures: captures.map((c) => ({ ...c, label: c.target === "evidence" ? "Evidence" : (CAPTURE_LABELS[c.stage!] ?? "Reflection") })) });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 
@@ -1921,7 +1939,7 @@ router.post("/practice/name/inquiry", requireAuth, async (req, res) => {
     await saveCoachMsg(candidateCredentialId, "eve", reply, "inquiry_feedback");
     res.json({ reply });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 
@@ -1956,7 +1974,7 @@ router.post("/practice/name/phenomena", requireAuth, async (req, res) => {
     const safe = out.length ? out : PHENOMENA.slice(0, 2).map((p) => ({ id: p.id, label: p.label, why: "" }));
     res.json({ phenomena: safe });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 
@@ -2023,7 +2041,7 @@ router.post("/practice/name/interrogate", requireAuth, async (req, res) => {
     }
     res.json({ questions: questions.slice(0, 3) });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    aiFail(res, err, "Coach unavailable");
   }
 });
 

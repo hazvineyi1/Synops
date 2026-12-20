@@ -167,6 +167,12 @@ router.post("/mrb-admin/view-as-stop", hubOnly, requireAuth, async (req, res) =>
 // PUBLIC: join links (a learner or tutor opens /join/:code and signs up).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** True for Postgres' unique-violation error (two requests racing to create the same email). */
+function isDuplicate(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } };
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
 router.get("/mrb-admin/join/:code", hubOnly, async (req, res) => {
   await ensureTables();
   const [link] = await rows(sql`SELECT code, role, label, requires_approval, active FROM hub_join_links WHERE code = ${req.params.code} LIMIT 1`);
@@ -191,11 +197,17 @@ router.post("/mrb-admin/join/:code", hubOnly, async (req, res) => {
 
   const role = link.role === "coach" ? "coach" : "learner"; // a link can never create an administrator
   const pending = !!link.requires_approval;
-  const [created] = await db.insert(usersTable).values({
-    email, firstName, lastName, role: role as any, status: pending ? ("pending" as any) : "active",
-    passwordHash: hashPassword(password), partnerId: scope.partnerId, organisationId: scope.orgId,
-    lastLoginAt: pending ? null : new Date(),
-  }).returning();
+  let created: typeof usersTable.$inferSelect;
+  try {
+    [created] = await db.insert(usersTable).values({
+      email, firstName, lastName, role: role as any, status: pending ? ("pending" as any) : "active",
+      passwordHash: hashPassword(password), partnerId: scope.partnerId, organisationId: scope.orgId,
+      lastLoginAt: pending ? null : new Date(),
+    }).returning();
+  } catch (err) {
+    if (isDuplicate(err)) { res.status(409).json({ error: "An account with that email already exists. Please sign in instead." }); return; }
+    throw err;
+  }
   await db.execute(sql`UPDATE hub_join_links SET uses = uses + 1 WHERE code = ${link.code}`);
   await logAudit(req, pending ? "mrb.join_pending" : "mrb.join", "user", created.id, { code: link.code, role });
 
@@ -279,9 +291,15 @@ router.post("/mrb-admin/people", ...adminChain, async (req, res) => {
   const existing = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
   if (existing.length) { res.status(409).json({ error: "Someone with that email already exists." }); return; }
 
-  const [created] = await db.insert(usersTable).values({
-    email, firstName, lastName, role: role as any, status: "invited", partnerId: scope.partnerId, organisationId: scope.orgId,
-  }).returning();
+  let created: typeof usersTable.$inferSelect;
+  try {
+    [created] = await db.insert(usersTable).values({
+      email, firstName, lastName, role: role as any, status: "invited", partnerId: scope.partnerId, organisationId: scope.orgId,
+    }).returning();
+  } catch (err) {
+    if (isDuplicate(err)) { res.status(409).json({ error: "Someone with that email already exists." }); return; }
+    throw err;
+  }
   const token = newSessionToken();
   const expiresAt = new Date(Date.now() + RESET_TTL_MS);
   await db.insert(passwordResetsTable).values({ userId: created.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });

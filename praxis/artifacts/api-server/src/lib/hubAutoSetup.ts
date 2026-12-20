@@ -28,4 +28,11 @@ export async function autoSetupHub(): Promise<void> {
   } catch (err) {
     logger.error({ err }, "hub: MRB auto-setup failed; run POST /api/platform/seed-mrb-hub by hand");
   }
+  // One account per email. The sign-up and add-person checks alone let a double-tapped Join button
+  // create two accounts for one person; the database now refuses the second one.
+  try {
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique ON users (lower(email))`);
+  } catch (err) {
+    logger.error({ err }, "hub: could not enforce one account per email (are there duplicate emails?)");
+  }
 }
