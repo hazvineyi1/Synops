@@ -470,6 +470,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     try { return JSON.parse(localStorage.getItem('navOpenSections') || '{}'); } catch { return {}; }
   });
   const [accountOpen, setAccountOpen] = useState(false);
+  const accountToggleRef = useRef<HTMLButtonElement>(null);
   const sectionOpen = (heading: string) => heading === activeHeading || openSections[heading] === true;
   const toggleSection = (heading: string) => setOpenSections((prev) => {
     const next = { ...prev, [heading]: !(prev[heading] === true) };
@@ -608,11 +609,43 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         {/* Compact account area: one row that opens an upward dropdown with the account/utility links,
             so the footer no longer stacks six rows and push the nav into a scroll. */}
-        <div className="relative p-3" style={{ borderTop: `1px solid ${HAIRLINE}` }}>
+        <div className="relative p-3" style={{ borderTop: `1px solid ${HAIRLINE}` }}
+          onKeyDown={(event) => {
+            if (!accountOpen || event.key !== "Escape") return;
+            event.stopPropagation();
+            setAccountOpen(false);
+            accountToggleRef.current?.focus();
+          }}>
+          <button
+            ref={accountToggleRef}
+            type="button"
+            onClick={() => setAccountOpen((o) => !o)}
+            className="flex items-center gap-3 w-full px-2 py-2 rounded-lg transition-colors hover:bg-white/5"
+            aria-expanded={accountOpen}
+            aria-controls={accountOpen ? "sidebar-account-links" : undefined}
+          >
+            <Avatar className="h-9 w-9 shrink-0">
+              <AvatarImage src={user.avatarUrl || undefined} />
+              <AvatarFallback style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
+                {user.firstName?.[0] || user.email[0]}
+              </AvatarFallback>
+            </Avatar>
+            <div className="flex-1 flex flex-col min-w-0 text-left">
+              <span className="text-sm font-medium leading-none truncate" style={{ color: 'rgba(255,255,255,0.9)' }}>
+                {user.firstName} {user.lastName}
+              </span>
+              <span className="text-xs mt-1 uppercase tracking-wider" style={{ color: 'rgba(255,255,255,0.35)' }}>
+                {roleLabel}
+              </span>
+            </div>
+            {!youngKid && unreadCount > 0 && !accountOpen && <span className="h-2 w-2 rounded-full bg-red-500 shrink-0" />}
+            <ChevronDown className="h-4 w-4 shrink-0 transition-transform" style={{ color: 'rgba(255,255,255,0.4)', transform: accountOpen ? 'rotate(180deg)' : 'none' }} />
+          </button>
+
           {accountOpen && (
             <>
               <div className="fixed inset-0 z-10" onClick={() => setAccountOpen(false)} />
-              <div className="absolute bottom-full left-3 right-3 mb-2 z-20 rounded-xl py-1 shadow-2xl"
+              <div id="sidebar-account-links" className="absolute bottom-full left-3 right-3 mb-2 z-20 rounded-xl py-1 shadow-2xl"
                 style={{ background: `linear-gradient(rgba(255,255,255,0.06), rgba(255,255,255,0.06)), ${sidebarBg}`, border: `1px solid ${HAIRLINE}` }}>
                 {!youngKid && (
                   <>
@@ -652,29 +685,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               </div>
             </>
           )}
-
-          <button
-            onClick={() => setAccountOpen((o) => !o)}
-            className="flex items-center gap-3 w-full px-2 py-2 rounded-lg transition-colors hover:bg-white/5"
-            aria-expanded={accountOpen}
-          >
-            <Avatar className="h-9 w-9 shrink-0">
-              <AvatarImage src={user.avatarUrl || undefined} />
-              <AvatarFallback style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
-                {user.firstName?.[0] || user.email[0]}
-              </AvatarFallback>
-            </Avatar>
-            <div className="flex-1 flex flex-col min-w-0 text-left">
-              <span className="text-sm font-medium leading-none truncate" style={{ color: 'rgba(255,255,255,0.9)' }}>
-                {user.firstName} {user.lastName}
-              </span>
-              <span className="text-xs mt-1 uppercase tracking-wider" style={{ color: 'rgba(255,255,255,0.35)' }}>
-                {roleLabel}
-              </span>
-            </div>
-            {!youngKid && unreadCount > 0 && !accountOpen && <span className="h-2 w-2 rounded-full bg-red-500 shrink-0" />}
-            <ChevronDown className="h-4 w-4 shrink-0 transition-transform" style={{ color: 'rgba(255,255,255,0.4)', transform: accountOpen ? 'rotate(180deg)' : 'none' }} />
-          </button>
         </div>
       </aside>
 
