@@ -723,6 +723,8 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
   const [content, setContent] = useState(() => loadDraft(draftKey));
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const submittingRef = useRef(false);
+  const lastSave = useRef<{ stage: string; text: string; id: string } | null>(null);
   useEffect(() => { saveDraft(draftKey, content); }, [content, draftKey]);
   const endpoint = `/practice/me/credentials/${id}/reflections`;
   const pendingReflections = off.pending.filter((p) => p.kind === 'reflection');
@@ -736,9 +738,13 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
 
   const submitReflection = async () => {
     const text = content.trim();
-    if (!text) return;
-    const payload = { stage, content: text, ...prov.read() };
-    const clearDraft = () => { setContent(''); saveDraft(draftKey, ''); prov.reset(); };
+    if (!text || submittingRef.current) return;
+    const previous = lastSave.current;
+    const requestId = isMrbHub ? (previous && previous.stage === stage && previous.text === text ? previous.id : crypto.randomUUID()) : undefined;
+    if (requestId) lastSave.current = { stage, text, id: requestId };
+    submittingRef.current = true;
+    const payload = { stage, content: text, ...prov.read(), requestId };
+    const clearDraft = () => { lastSave.current = null; setContent(''); saveDraft(draftKey, ''); prov.reset(); };
     const queueDraft = () => {
       if (off.enqueue({ kind: 'reflection', endpoint, payload, display: text, stage })) clearDraft();
       else setSaveError(true);
@@ -753,7 +759,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
       clearDraft();
       onChange();
       onLearnerWrote?.(text);
-    } finally { setBusy(false); }
+    } finally { submittingRef.current = false; setBusy(false); }
   };
 
   return (
@@ -815,7 +821,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
               requestAnimationFrame(() => editorRef.current?.focus());
             }}>Use the situation I already wrote</Button>
           )}
-          <textarea ref={editorRef} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..." aria-describedby={isMrbHub ? 'mrb-reflection-draft-help' : undefined}
+          <textarea ref={editorRef} readOnly={busy} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..." aria-describedby={isMrbHub ? 'mrb-reflection-draft-help' : undefined}
             className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <AnonymityNote />
           {isMrbHub && <p id="mrb-reflection-draft-help" className="text-xs text-muted-foreground">Your draft stays in this browser. Select Save reflection to add it to your portfolio. If you save offline, it will sync when you reconnect.</p>}
