@@ -84,15 +84,15 @@ function LongitudinalTwin({ coachName = 'Mutale' }: { coachName?: string }) {
   const stats = [
     { label: 'Accepted', value: data.recognised },
     { label: 'In progress', value: data.inProgress },
-    { label: 'Reflective range', value: `${movesWorked}/8` },
-    { label: 'Typed live', value: `${data.authenticity.typedLivePct}%` },
+    { label: 'Reflection areas explored', value: `${movesWorked}/8` },
+    { label: 'Typed in the Hub', value: `${data.authenticity.typedLivePct}%` },
   ];
   return (
     <EditorialCard accent className="p-6 space-y-4">
       <div>
-        <Overline>Your cognitive twin, across your practice</Overline>
+        <Overline>Patterns in your reflections</Overline>
         <h2 className="ed-h2 mt-1">How you lead, over time</h2>
-        <p className="text-sm text-muted-foreground mt-1">The model {coachName} holds of you across every credential, not just one. It grows as you do, drawn only from your own words.</p>
+        <p className="text-sm text-muted-foreground mt-1">{coachName} looks for patterns in what you write across your credentials. This is for reflection, not a grade.</p>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {stats.map((s) => (
@@ -106,17 +106,17 @@ function LongitudinalTwin({ coachName = 'Mutale' }: { coachName?: string }) {
         <div className="space-y-2">
           {syn.themes?.length ? (
             <>
-              <Overline>Your leadership signature</Overline>
+              <Overline>Patterns in how you lead</Overline>
               <ul className="space-y-1.5">
                 {syn.themes.map((t, i) => <li key={i} className="text-sm border-l-2 border-primary pl-3">{t}</li>)}
               </ul>
-              {syn.edge && <p className="text-sm text-muted-foreground border-l-2 border-amber-500 pl-3">Your growth edge: {syn.edge}</p>}
+              {syn.edge && <p className="text-sm text-muted-foreground border-l-2 border-amber-500 pl-3">Something to work on next: {syn.edge}</p>}
             </>
           ) : <p className="text-sm text-muted-foreground">{syn.note}</p>}
         </div>
       ) : (
         <div>
-          <button onClick={reveal} disabled={busy} className="ed-overline text-foreground underline ed-underline inline-flex items-center gap-1.5">{busy ? 'Reading your reflections...' : 'Reveal my leadership signature'}</button>
+          <button onClick={reveal} disabled={busy} className="ed-overline text-foreground underline ed-underline inline-flex items-center gap-1.5">{busy ? 'Reading your reflections...' : 'See patterns in my reflections'}</button>
           {err && <p className="text-xs text-rose-600 mt-1">{err}</p>}
         </div>
       )}
@@ -261,7 +261,7 @@ const MRB_HUB_AUD = {
     ['Start with a situation from work', 'Think of a real moment when you made a decision or helped others act. Use roles, not names.'],
     ['Choose a credential that fits', 'Pick the leadership practice that best matches your situation.'],
     [`Reflect with ${coach}`, 'Your coach asks rather than tells, helping you see what happened for you and for the people around you.'],
-    ['Take it to MRB', 'Copy your portfolio text, then submit it and attach your evidence in MRB\'s portal.'],
+    ['Submit in MRB’s portal', 'Copy your portfolio text, then submit it and attach your evidence in MRB\'s portal.'],
   ] as [string, string][],
 };
 
@@ -350,7 +350,7 @@ export function PracticeHome() {
               <div className="flex-1"><Meter value={progress} /></div>
               <div className="ed-num text-sm text-muted-foreground w-10 text-right">{Math.round(progress * 100)}%</div>
             </div>
-            <p className="text-xs text-muted-foreground mt-1.5">How far you have worked the four-move cycle across all your credentials. It is not a grade{isMrbHub ? '.' : ', and it does not need to reach 100 percent to submit.'}</p>
+            <p className="text-xs text-muted-foreground mt-1.5">This shows how many steps you have worked through across your credentials. It is not a grade{isMrbHub ? '.' : ', and it does not need to reach 100 percent to submit.'}</p>
           </div>
         )}
         {guided && (
