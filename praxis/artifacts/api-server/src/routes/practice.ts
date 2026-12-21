@@ -550,15 +550,22 @@ router.post("/practice/me/credentials/:id/reflections", requireAuth, async (req,
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
-  const { stage, content, source, typedMs, pasteCount } = req.body ?? {};
+  const { stage, content, source, typedMs, pasteCount, requestId } = req.body ?? {};
+  const saveId = hubMode() === "mrb" && typeof requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ? requestId.toLowerCase() : null;
   if (!content || !String(content).trim()) { res.status(400).json({ error: "content is required" }); return; }
   // Provenance is a best-effort trust signal, never a gate: 'typed' (live, in-app), 'pasted', or null.
   const src = source === "pasted" || source === "typed" || source === "whatsapp" || source === "coached" ? source : null;
   const tms = Number.isFinite(Number(typedMs)) ? Math.max(0, Math.min(3_600_000, Math.round(Number(typedMs)))) : null;
   const pc = Number.isFinite(Number(pasteCount)) ? Math.max(0, Math.min(999, Math.round(Number(pasteCount)))) : 0;
   const ins = await rows(sql`
-    INSERT INTO reflection_entries (candidate_credential_id, stage, content, source, typed_ms, paste_count)
-    VALUES (${req.params.id}, ${stage || "note"}, ${hubMode() === "mrb" ? String(content) : String(content).slice(0, 8000)}, ${src}, ${tms}, ${pc}) RETURNING *`);
+    INSERT INTO reflection_entries (id, candidate_credential_id, stage, content, source, typed_ms, paste_count)
+    VALUES (COALESCE(${saveId}::text, gen_random_uuid()::text), ${req.params.id}, ${stage || "note"}, ${hubMode() === "mrb" ? String(content) : String(content).slice(0, 8000)}, ${src}, ${tms}, ${pc})
+    ON CONFLICT (id) DO NOTHING RETURNING *`);
+  if (!ins[0]) {
+    const existing = await rows(sql`SELECT * FROM reflection_entries WHERE id = ${saveId} AND candidate_credential_id = ${req.params.id} AND stage = ${stage || "note"} AND content = ${String(content)} LIMIT 1`);
+    if (!existing[0]) { res.status(409).json({ error: "This save could not be matched to your reflection." }); return; }
+    res.json(existing[0]); return;
+  }
   res.status(201).json(ins[0]);
 });
 
