@@ -877,7 +877,10 @@ router.post("/practice/me/credentials/:id/evidence/upload", requireAuth, async (
 // GET /practice/evidence/:id/download -- stream a database-stored evidence file. The owning candidate
 // or any staff reviewer may fetch it. Served as a direct link (cookie auth), so it downloads inline.
 router.get("/practice/evidence/:id/download", requireAuth, async (req, res) => {
-  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
+  if (hubMode() === "mrb") {
+    res.set("Cache-Control", "private, no-store, max-age=0");
+    res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return;
+  }
   const uid = req.userId!;
   const row = await rows<{ title: string | null; file_data: string | null; file_type: string | null; candidate_id: string }>(sql`
     SELECT e.title, e.file_data, e.file_type, cc.candidate_id
