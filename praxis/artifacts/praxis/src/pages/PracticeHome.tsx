@@ -366,7 +366,7 @@ export function PracticeHome() {
             <p id="first-situation-hint" className="text-sm text-muted-foreground mt-2 max-w-2xl">In one or two sentences, describe a real situation where you made a decision or helped others act. Use roles, not names, and leave out details that could identify anyone.</p>
             <label htmlFor="first-situation" className="mt-4 block text-sm font-medium">What happened?</label>
             <textarea id="first-situation" aria-describedby="first-situation-hint first-situation-save" value={situation} disabled={choose.isPending} onChange={(event) => { setSituation(event.target.value); setPicking(false); choose.reset(); }} maxLength={1000} rows={3} className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
-            <p id="first-situation-save" className="text-xs text-muted-foreground mt-1">Your situation is saved when you add a credential.</p>
+            <p id="first-situation-save" className="text-xs text-muted-foreground mt-1">Your situation is kept when you add a credential. You can reuse it in Experience and edit it before saving your reflection.</p>
             <Button type="submit" disabled={!situation.trim() || choose.isPending} className="mt-3 rounded-none gap-2">Choose a credential <ArrowRight className="h-4 w-4" /></Button>
           </form>
         </EditorialCard>
@@ -405,7 +405,7 @@ export function PracticeHome() {
               </div>
             )}
             <div className="space-y-2">
-              {available.map((c) => <ChooseRow key={c.id} cred={c} audience={audience} guided={guidedDemo} disabled={guidedLocked} firstSituation={firstMrbCredential ? situation.trim() : undefined} onChoose={(justification) => choose.mutate({ credentialId: c.id, justification })} busy={choose.isPending} />)}
+              {available.map((c) => <ChooseRow key={c.id} cred={c} audience={audience} guided={guidedDemo} disabled={guidedLocked} firstSituation={firstMrbCredential ? situation.trim() : undefined} onChoose={(justification) => choose.mutate({ credentialId: c.id, justification: firstMrbCredential ? `MRB starting situation (v1):\n${justification}` : justification })} busy={choose.isPending} />)}
             </div>
           </EditorialCard>
         </div>
