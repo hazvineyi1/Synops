@@ -1209,8 +1209,14 @@ router.post("/practice/framework/seed", requireAuth, requireSuperAdmin, async (r
 // practice areas. Also returns per-programme coverage: how many credentials map to each competency
 // as primary, so gaps in a programme design are visible.
 router.get("/practice/framework", requireAuth, async (req, res) => {
-  if (!isStaff(req)) { res.status(403).json({ error: "Forbidden" }); return; }
+  // MRB administrators can read their framework without gaining editing privileges.
+  const mrbAdmin = hubMode() === "mrb" && req.dbUser?.role === "mrb_admin";
+  if (!isStaff(req) && !mrbAdmin) { res.status(403).json({ error: "Forbidden" }); return; }
   const pid = await staffPartner(req);
+  if (mrbAdmin) {
+    const [partner] = await rows<{ id: string }>(sql`SELECT id FROM partners WHERE slug = 'the-mrb' LIMIT 1`);
+    if (!partner || partner.id !== pid) { res.status(403).json({ error: "Forbidden" }); return; }
+  }
   if (!pid) { res.json({ competencies: [], credentials: [], programmes: [] }); return; }
   try {
     const competencies = await rows(sql`SELECT id, num, code, title, definition, version FROM framework_competencies WHERE partner_id = ${pid} ORDER BY num`);
