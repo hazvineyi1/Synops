@@ -291,7 +291,12 @@ export function PracticeHome() {
   // In the MRB hub the order and lock of credentials is MRB's process, so the hub never offers them.
   const anyLocked = isMrbHub || mine.some((m) => m.sequence_locked);
   const progress = overallProgress(mine as any);
-  const move = nextMove(mine as any);
+  const next = nextMove(mine as any);
+  const move = isMrbHub && next.cta === 'Review and submit' && next.href
+    ? { ...next, overline: 'Portfolio ready to review', cta: 'Review portfolio',
+        detail: 'Check your saved reflections before submitting them separately in MRB’s portal.',
+        href: next.href + '?view=portfolio' }
+    : next;
   const stateWord = mine.length === 0 ? 'Not started' : progress === 0 ? 'Beginning' : progress < 0.5 ? 'Underway' : progress < 1 ? 'Deep in practice' : 'Full range';
   // Guided demos are one-at-a-time: an in-flight credential (anything not yet recognised) locks the rest.
   const activeMine = mine.find((m) => m.status !== 'reviewed');
