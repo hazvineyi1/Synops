@@ -34,7 +34,11 @@ export function PracticeFramework() {
   const canAdmin = isSuper || role === 'partner_admin';
   const pid = user?.partnerId ?? getActivePartnerId() ?? '';
   const q = pid ? `?partnerId=${encodeURIComponent(pid)}` : '';
-  const { data, refetch, isLoading } = useQuery({ queryKey: ['practice-framework', pid], queryFn: () => apiFetch<Framework>(`/practice/framework${q}`) });
+  const { data, refetch, isLoading, isFetching } = useQuery({
+    queryKey: ['practice-framework', role, user?.id, pid],
+    queryFn: () => apiFetch<Framework>(`/practice/framework${q}`, { signal: AbortSignal.timeout(12000) }),
+    retry: false,
+  });
   const [err, setErr] = useState<string | null>(null);
 
   const seed = useMutation({
@@ -57,7 +61,19 @@ export function PracticeFramework() {
   const compById = useMemo(() => new Map((data?.competencies ?? []).map((c) => [c.id, c])), [data]);
   const primaryOf = (c?: Cred) => c?.links.find((l) => l.primary)?.competency_id;
 
-  if (isLoading || !data) return <div className="max-w-5xl mx-auto p-8 text-sm text-muted-foreground">Loading...</div>;
+  if (isLoading) return <div role="status" className="max-w-5xl mx-auto p-8 text-sm text-muted-foreground">Loading the leadership framework…</div>;
+
+  if (!data) return (
+    <div className="max-w-5xl mx-auto space-y-4">
+      <PageHeader title="Leadership framework" icon={Network} />
+      <Card className="rounded-none p-6">
+        <p role="status" className="text-sm text-muted-foreground">We couldn’t open the leadership framework. Please try again.</p>
+        <Button className="mt-3" variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {isFetching ? 'Trying again…' : 'Try again'}
+        </Button>
+      </Card>
+    </div>
+  );
 
   const empty = data.competencies.length === 0;
 
