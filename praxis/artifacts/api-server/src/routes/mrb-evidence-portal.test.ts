@@ -48,6 +48,30 @@ function call(path: string, role?: string, method = "GET", payload?: unknown) {
   });
 }
 
+describe("MRB reflection save retries", () => {
+  const path = "/practice/me/credentials/fixture/reflections";
+  const id = "7df5a98e-d395-4b99-ae2a-d325fc727425";
+  const draft = { requestId: id, stage: "action", content: "Fictional retry check" };
+  it("returns the original entry after a repeated request", async () => {
+    const candidate = { rows: [{ id: "fixture" }] };
+    const stored = { id, content: draft.content };
+    stub.execute.mockResolvedValueOnce(candidate).mockResolvedValueOnce({ rows: [stored] })
+      .mockResolvedValueOnce(candidate).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [stored] });
+    const initial = await call(path, "learner", "POST", draft);
+    const retry = await call(path, "learner", "POST", draft);
+    expect(initial.status).toBe(201);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual(await initial.json());
+  });
+  it("rejects a conflicting retry without returning another entry", async () => {
+    stub.execute.mockResolvedValueOnce({ rows: [{ id: "fixture" }] })
+      .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
+    const retry = await call(path, "learner", "POST", draft);
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).not.toHaveProperty("id");
+  });
+});
+
 describe("MRB evidence stays in the official portal", () => {
   it.each(["learner", "another-learner", "tutor", "admin"])("declines the obsolete Hub download for %s before loading data", async (role) => {
     expect((await call(download, role)).status).toBe(410);
