@@ -569,6 +569,50 @@ router.post("/practice/me/credentials/:id/reflections", requireAuth, async (req,
   res.status(201).json(ins[0]);
 });
 
+// Commit both parts together. An interrupted response can replay the same queued IDs.
+router.post("/practice/me/credentials/:id/reflections/expectation-outcome", requireAuth, async (req, res) => {
+  if (hubMode() !== "mrb") { res.sendStatus(404); return; }
+  const credentialId = req.params.id;
+  const { expectation, outcome, expectationId, outcomeId, source, typedMs, pasteCount } = req.body ?? {};
+  if (typeof expectation !== "string" || typeof outcome !== "string" || (!expectation.trim() && !outcome.trim())) {
+    res.status(400).json({ error: "Enter an expectation or an outcome." }); return;
+  }
+  const entries = [
+    { stage: "prediction", content: expectation.trim(), id: expectationId },
+    { stage: "surprise", content: outcome.trim(), id: outcomeId },
+  ].filter((entry) => entry.content);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (entries.some(({ id }) => typeof id !== "string" || !uuid.test(id)) ||
+      new Set(entries.map(({ id }) => id.toLowerCase())).size !== entries.length) {
+    res.status(400).json({ error: "Invalid reflection save ID." }); return;
+  }
+  const src = source === "pasted" || source === "typed" ? source : null;
+  const tms = Number.isFinite(Number(typedMs)) ? Math.max(0, Math.min(3_600_000, Math.round(Number(typedMs)))) : null;
+  const pc = Number.isFinite(Number(pasteCount)) ? Math.max(0, Math.min(999, Math.round(Number(pasteCount)))) : 0;
+  const conflict = new Error("Could not match a reflection save.");
+  try {
+    const saved = await db.transaction(async (tx) => {
+      const own = await tx.execute(sql`SELECT id FROM candidate_credentials WHERE id = ${credentialId} AND candidate_id = ${req.userId!} FOR UPDATE`);
+      if (!own.rows.length) return false;
+      for (const entry of entries) {
+        const rowId = entry.id.toLowerCase();
+        await tx.execute(sql`
+          INSERT INTO reflection_entries (id, candidate_credential_id, stage, content, source, typed_ms, paste_count)
+          VALUES (${rowId}, ${credentialId}, ${entry.stage}, ${entry.content}, ${src}, ${tms}, ${pc})
+          ON CONFLICT (id) DO NOTHING`);
+        const match = await tx.execute(sql`SELECT id FROM reflection_entries WHERE id = ${rowId} AND candidate_credential_id = ${credentialId} AND stage = ${entry.stage} AND content = ${entry.content} LIMIT 1`);
+        if (!match.rows.length) throw conflict;
+      }
+      return true;
+    });
+    if (!saved) { res.sendStatus(404); return; }
+    res.json({ saved: true });
+  } catch (error) {
+    if (error !== conflict) { res.status(503).json({ error: "Save temporarily unavailable. Try syncing again." }); return; }
+    res.status(409).json({ error: "Could not match a reflection save." });
+  }
+});
+
 // ── Attestation (third-party corroboration via magic link) ─────────────────────
 // The candidate creates a request and shares the link with a real witness themselves (WhatsApp,
 // email, in person). We do not send anything on the candidate's behalf.
@@ -833,7 +877,10 @@ router.post("/practice/me/credentials/:id/evidence/upload", requireAuth, async (
 // GET /practice/evidence/:id/download -- stream a database-stored evidence file. The owning candidate
 // or any staff reviewer may fetch it. Served as a direct link (cookie auth), so it downloads inline.
 router.get("/practice/evidence/:id/download", requireAuth, async (req, res) => {
-  if (hubMode() === "mrb") { res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return; }
+  if (hubMode() === "mrb") {
+    res.set("Cache-Control", "private, no-store, max-age=0");
+    res.status(410).json({ error: "Attach evidence in the official MRB portal." }); return;
+  }
   const uid = req.userId!;
   const row = await rows<{ title: string | null; file_data: string | null; file_type: string | null; candidate_id: string }>(sql`
     SELECT e.title, e.file_data, e.file_type, cc.candidate_id

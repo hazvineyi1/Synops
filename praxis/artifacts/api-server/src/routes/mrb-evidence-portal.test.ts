@@ -3,8 +3,8 @@ import express from "express";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-const stub = vi.hoisted(() => ({ execute: vi.fn(), upload: vi.fn() }));
-vi.mock("@workspace/db", () => ({ db: { execute: stub.execute } }));
+const stub = vi.hoisted(() => ({ execute: vi.fn(), upload: vi.fn(), transaction: vi.fn() }));
+vi.mock("@workspace/db", () => ({ db: { execute: stub.execute, transaction: stub.transaction } }));
 vi.mock("@workspace/integrations-anthropic-ai", () => ({ anthropic: {} }));
 vi.mock("../lib/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("../lib/supabaseStorage", () => ({
@@ -69,6 +69,37 @@ describe("MRB reflection save retries", () => {
     const retry = await call(path, "learner", "POST", draft);
     expect(retry.status).toBe(409);
     expect(await retry.json()).not.toHaveProperty("id");
+  });
+});
+
+describe("MRB expectation and outcome save", () => {
+  const path = "/practice/me/credentials/fixture/reflections/expectation-outcome";
+  const pair = { expectation: "Fictional expectation", outcome: "Fictional outcome",
+    expectationId: "7df5a98e-d395-4b99-ae2a-d325fc727425", outcomeId: "20c1c50f-87af-414c-b97f-422b3b26ad2b" };
+  const own = { rows: [{ id: "fixture" }] };
+  const empty = { rows: [] };
+  const transaction = (execute: ReturnType<typeof vi.fn>) => stub.transaction.mockImplementation((run) => run({ execute }));
+
+  it("returns success when the exact queued pair is retried after a committed save", async () => {
+    const execute = vi.fn().mockResolvedValueOnce(own).mockResolvedValueOnce(empty).mockResolvedValueOnce(own)
+      .mockResolvedValueOnce(empty).mockResolvedValueOnce(own)
+      .mockResolvedValueOnce(own).mockResolvedValueOnce(empty).mockResolvedValueOnce(own)
+      .mockResolvedValueOnce(empty).mockResolvedValueOnce(own);
+    transaction(execute);
+    expect((await call(path, "learner", "POST", pair)).status).toBe(200);
+    expect((await call(path, "learner", "POST", pair)).status).toBe(200);
+    expect(stub.transaction).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(10);
+  });
+
+  it("rejects the entire transaction when writing the outcome is interrupted", async () => {
+    const execute = vi.fn().mockResolvedValueOnce(own).mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(own).mockRejectedValueOnce(new Error("fixture interruption"));
+    transaction(execute);
+    expect((await call(path, "learner", "POST", pair)).status).toBe(503);
+    const failed = stub.transaction.mock.results[0]?.value;
+    await expect(failed).rejects.toThrow("fixture interruption");
+    expect(stub.execute).not.toHaveBeenCalled();
   });
 });
 

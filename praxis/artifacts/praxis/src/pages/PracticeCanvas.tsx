@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useRoute, useLocation } from 'wouter';
+import { useRoute, useLocation, useSearch } from 'wouter';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useGetMe } from '@workspace/api-client-react';
 import { apiFetch } from '@/lib/api';
@@ -154,6 +154,8 @@ function litStages(reflections: Reflection[], evidence: Evidence[]) {
 export function PracticeCanvas() {
   const [, params] = useRoute('/practice/c/:id');
   const id = params?.id ?? '';
+  const search = useSearch();
+  const reviewPortfolio = isMrbHub && new URLSearchParams(search).get('view') === 'portfolio';
   const [, navigate] = useLocation();
   const qc = useQueryClient();
 
@@ -185,10 +187,14 @@ export function PracticeCanvas() {
       if (el) el.scrollTop = 0;
       window.scrollTo(0, 0);
     };
-    toTop();
-    const r = requestAnimationFrame(toTop);
+    const move = () => {
+      const heading = reviewPortfolio ? document.getElementById('mrb-portfolio-review') : null;
+      if (heading) { heading.scrollIntoView({ block: 'start' }); heading.focus({ preventScroll: true }); }
+      else if (!reviewPortfolio) toTop();
+    };
+    const r = requestAnimationFrame(move);
     return () => cancelAnimationFrame(r);
-  }, [id, cc?.id]);
+  }, [id, cc?.id, reviewPortfolio, reviewPortfolio && reflectionsLoaded]);
 
   // Opening the canvas starts the credential (chosen -> in progress) so it becomes the active one.
   useEffect(() => {
@@ -217,6 +223,17 @@ export function PracticeCanvas() {
   // Only when guidance is on; with Eve off, fields fall back to writing directly on the page.
   const [eveField, setEveField] = useState<string | null>(null);
   const openEve = guided && !readOnly && eveOn ? (s: string) => setEveField(s) : undefined;
+  const portfolioSyncBlocked = !off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching;
+
+  if (reviewPortfolio && cc) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-4">
+        <button onClick={() => navigate('/practice/c/' + id)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" /> Back to your reflections</button>
+        {off.online && off.pending.length > 0 && <Button size="sm" variant="outline" disabled={off.flushing} onClick={off.flush}>{off.flushing ? 'Syncing...' : 'Sync now'}</Button>}
+        <MrbHandover title={cc.title} reflections={reflections} syncBlocked={portfolioSyncBlocked} />
+      </div>
+    );
+  }
 
   return (
     <div className={`max-w-6xl mx-auto space-y-4 ${themeClass}`}>
@@ -313,7 +330,7 @@ export function PracticeCanvas() {
               )}
               {stage.key === 'r' && (
                 <>
-                  <PredictionPanel key="rp" id={id} reflections={reflections} readOnly={readOnly} onChange={invalidate} showList={false} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} coachName={coachName} />
+                  <PredictionPanel key={`rp-${id}`} off={off} id={id} reflections={reflections} readOnly={readOnly} onChange={invalidate} showList={false} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} coachName={coachName} />
                   <ReflectionPanel key="r" id={id} reflections={reflections} readOnly={readOnly} onChange={invalidate} off={off} focusStages={['feelings', 'evaluation']} showTimeline={false} heading="Look back on it" starters={stage.starters} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} coachName={coachName} />
                 </>
               )}
@@ -340,7 +357,7 @@ export function PracticeCanvas() {
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
           {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
-          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} syncBlocked={!off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching} />}
+          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} syncBlocked={portfolioSyncBlocked} />}
           {/* The gateway opens only when the cycle is whole. */}
           {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
@@ -619,12 +636,21 @@ function ReflectiveRing({ earned, total }: { earned: number; total: number }) {
   );
 }
 
-function PredictionPanel({ id, reflections, readOnly, onChange, showList = true, onLearnerWrote, onAskEve, coachName = 'Eve' }: { id: string; reflections: Reflection[]; readOnly: boolean; onChange: () => void; showList?: boolean; onLearnerWrote?: (text: string) => void; onAskEve?: (stage: string) => void; coachName?: string }) {
+function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = true, onLearnerWrote, onAskEve, coachName = 'Eve' }: { id: string; off: ReturnType<typeof useOffline>; reflections: Reflection[]; readOnly: boolean; onChange: () => void; showList?: boolean; onLearnerWrote?: (text: string) => void; onAskEve?: (stage: string) => void; coachName?: string }) {
   const predictions = reflections.filter((r) => r.stage === 'prediction');
   const surprises = reflections.filter((r) => r.stage === 'surprise');
   const pairCount = Math.max(predictions.length, surprises.length);
-  const [expected, setExpected] = useState('');
-  const [actual, setActual] = useState('');
+  const draftKey = 'expectation_outcome_' + id;
+  const [expected, setExpected] = useState(() => isMrbHub ? loadDraft(draftKey + '_expected') : '');
+  const [actual, setActual] = useState(() => isMrbHub ? loadDraft(draftKey + '_actual') : '');
+  const [pairError, setPairError] = useState(false);
+  const queuedPair = useRef<{ expectation: string; outcome: string } | null>(null);
+  useEffect(() => {
+    if (isMrbHub) {
+      saveDraft(draftKey + '_expected', expected);
+      saveDraft(draftKey + '_actual', actual);
+    }
+  }, [draftKey, expected, actual]);
   const [busy, setBusy] = useState(false);
   const endpoint = `/practice/me/credentials/${id}/reflections`;
   const prov = useCaptureProvenance();
@@ -632,6 +658,18 @@ function PredictionPanel({ id, reflections, readOnly, onChange, showList = true,
     const e = expected.trim(), a = actual.trim();
     if (!e && !a) return;
     const p = prov.read();
+    if (isMrbHub) {
+      if (queuedPair.current?.expectation === e && queuedPair.current.outcome === a) return;
+      const payload = { ...p, expectation: e, outcome: a, expectationId: e ? crypto.randomUUID() : null, outcomeId: a ? crypto.randomUUID() : null };
+      if (!off.enqueue({ kind: 'reflection', endpoint: endpoint + '/expectation-outcome', stage: 'surprise', display: [e, a].filter(Boolean).join(' / '), payload })) {
+        setPairError(true); return;
+      }
+      queuedPair.current = { expectation: e, outcome: a };
+      setPairError(false);
+      saveDraft(draftKey + '_expected', ''); saveDraft(draftKey + '_actual', '');
+      setExpected(''); setActual(''); prov.reset();
+      return;
+    }
     setBusy(true);
     try {
       if (e) await apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ stage: 'prediction', content: e, ...p }) });
@@ -680,12 +718,13 @@ function PredictionPanel({ id, reflections, readOnly, onChange, showList = true,
         <div className="space-y-2 border border-border p-3">
           <div>
             <label className="text-xs font-medium">Before it happened, I expected...</label>
-            <textarea value={expected} onChange={(e) => { setExpected(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="What did you think would happen?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+            <textarea value={expected} onChange={(e) => { queuedPair.current = null; setExpected(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="What did you think would happen?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
           <div>
             <label className="text-xs font-medium">What actually happened, what surprised me...</label>
-            <textarea value={actual} onChange={(e) => { setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+            <textarea value={actual} onChange={(e) => { queuedPair.current = null; setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
+          {pairError && <p role="alert" className="text-sm">Could not save this on your device. Your text is still here. Try saving again before leaving this page.</p>}
           <div className="flex justify-end">
             <Button size="sm" disabled={busy || (!expected.trim() && !actual.trim())} onClick={save} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Save expectation and outcome</Button>
           </div>
@@ -1096,7 +1135,7 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
   const empty = reflections.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
-      <div className="ed-overline text-muted-foreground">Submit in MRB’s portal</div>
+      <h2 id="mrb-portfolio-review" tabIndex={-1} className="ed-overline text-muted-foreground scroll-mt-4">Review portfolio</h2>
       <p className="text-sm">When you’re ready, copy your portfolio text. In MRB’s portal, paste the text and attach evidence from your device. MRB receives and reviews your submission there.</p>
       <div className="text-sm space-y-1.5">
         <div className="text-xs font-medium text-muted-foreground">Before submitting, check these three MRB review criteria</div>
