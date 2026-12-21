@@ -276,7 +276,7 @@ export function PracticeCanvas() {
       </Card>
 
       {/* The cognitive twin: the model Mutale holds, shown plainly. Tapping a move opens a field to add it. */}
-      <TwinPanel me={me} cc={cc} reflections={reflections} readOnly={readOnly} onSaved={invalidate} coachName={coachName} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} />
+      <TwinPanel cc={cc} reflections={reflections} readOnly={readOnly} onSaved={invalidate} coachName={coachName} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} />
 
       <div className={guided ? '' : 'grid lg:grid-cols-[1fr_380px] gap-4 items-start'}>
         <div className="space-y-4">
@@ -498,13 +498,13 @@ function BodyOfWork({ reflections, evidence }: { reflections: Reflection[]; evid
   );
 }
 
-function TwinPanel({ me, cc, reflections, readOnly, onSaved, coachName = 'Mutale', onLearnerWrote, onAskEve }: { me: any; cc: Mine | undefined; reflections: Reflection[]; readOnly?: boolean; onSaved?: () => void; coachName?: string; onLearnerWrote?: (text: string) => void; onAskEve?: (stage: string) => void }) {
+function TwinPanel({ cc, reflections, readOnly, onSaved, coachName = 'Mutale', onLearnerWrote, onAskEve }: { cc: Mine | undefined; reflections: Reflection[]; readOnly?: boolean; onSaved?: () => void; coachName?: string; onLearnerWrote?: (text: string) => void; onAskEve?: (stage: string) => void }) {
   const [openHint, setOpenHint] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const prov = useCaptureProvenance();
   if (!cc) return null;
-  const name = me?.firstName;
+  
   const counts: Record<string, number> = {};
   for (const r of reflections) counts[r.stage] = (counts[r.stage] ?? 0) + 1;
   const earned = MOVES.filter((m) => counts[m.key]).length;
@@ -535,7 +535,7 @@ function TwinPanel({ me, cc, reflections, readOnly, onSaved, coachName = 'Mutale
           <ReflectiveRing earned={earned} total={MOVES.length} />
           <div className="min-w-0">
             <div className="text-sm font-medium">Reflection progress</div>
-            <div className="text-xs text-muted-foreground">{complete ? 'Full range explored. Strong work.' : `${earned} of ${MOVES.length} areas explored. Choose one to reflect on it.`}</div>
+            <div className="text-xs text-muted-foreground">{complete ? 'You have reflected in all eight areas.' : `${earned} of ${MOVES.length} areas explored. Choose one to reflect on it.`}</div>
           </div>
         </div>
       </div>
@@ -687,7 +687,7 @@ function PredictionPanel({ id, reflections, readOnly, onChange, showList = true,
             <textarea value={actual} onChange={(e) => { setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
           <div className="flex justify-end">
-            <Button size="sm" disabled={busy || (!expected.trim() && !actual.trim())} onClick={save} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Save what you expected</Button>
+            <Button size="sm" disabled={busy || (!expected.trim() && !actual.trim())} onClick={save} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Save expectation and outcome</Button>
           </div>
         </div>
       )}
