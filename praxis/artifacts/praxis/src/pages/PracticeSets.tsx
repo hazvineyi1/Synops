@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useRoute } from 'wouter';
-import { useGetMe } from '@workspace/api-client-react';
+import { useSession } from '@/context/SessionContext';
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Users, ArrowLeft, Loader2, Plus, Lock } from 'lucide-react';
@@ -21,7 +21,7 @@ const STATUS_LABEL: Record<string, string> = { questions: 'Asking questions', le
 // ── List of my sets ────────────────────────────────────────────────────────────────────────────
 export function PracticeSets() {
   const [, navigate] = useLocation();
-  const { data: me } = useGetMe();
+  const { user: me } = useSession();
   const [sets, setSets] = useState<SetRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [title, setTitle] = useState('');
