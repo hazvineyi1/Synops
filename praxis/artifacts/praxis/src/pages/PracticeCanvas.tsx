@@ -20,7 +20,7 @@ import {
 const MRB_PORTAL_URL = 'https://learningjourney.themrb.org.uk/auth';
 
 /** Offline capture: pending queue + connection status, flushed automatically when back online. */
-function useOffline(ccId: string, onSynced: () => void) {
+function useOffline(ccId: string, onSynced: () => Promise<unknown>) {
   const visiblePending = (id: string) => getPending(id).filter((item) => !isMrbHub || item.kind !== 'evidence');
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pending, setPending] = useState<Pending[]>(() => visiblePending(ccId));
@@ -40,8 +40,10 @@ function useOffline(ccId: string, onSynced: () => void) {
         catch { break; } // likely offline again; stop and try later
       }
     } finally {
-      flushInProgress.current = false;
-      setFlushing(false); refresh(); onSynced();
+      try { await onSynced(); } finally {
+        flushInProgress.current = false;
+        setFlushing(false); refresh();
+      }
     }
   }, [ccId, refresh, onSynced]);
   useEffect(() => {
@@ -160,11 +162,11 @@ export function PracticeCanvas() {
   const { guided, coachName, themeClass, audience } = demoProfile(brand?.displayName);
   const { data: mine = [] } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
   const cc = mine.find((m) => m.id === id);
-  const { data: reflections = [], isSuccess: reflectionsLoaded } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
+  const { data: reflections = [], isSuccess: reflectionsLoaded, isFetching: reflectionsFetching } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
   const { data: existingEvidence = [] } = useQuery({ queryKey: ['practice-evidence', id], queryFn: () => apiFetch<Evidence[]>(`/practice/me/credentials/${id}/evidence`), enabled: !!id && !isMrbHub });
   const evidence = isMrbHub ? [] : existingEvidence;
 
-  const invalidate = useCallback(() => { qc.invalidateQueries({ queryKey: ['practice-reflections', id] }); qc.invalidateQueries({ queryKey: ['practice-evidence', id] }); qc.invalidateQueries({ queryKey: ['practice-me'] }); }, [qc, id]);
+  const invalidate = useCallback(() => Promise.all([qc.invalidateQueries({ queryKey: ['practice-reflections', id] }), qc.invalidateQueries({ queryKey: ['practice-evidence', id] }), qc.invalidateQueries({ queryKey: ['practice-me'] })]), [qc, id]);
   const off = useOffline(id, invalidate);
 
   // Entering a credential should start at the top of the page, not wherever the home page was scrolled.
@@ -338,7 +340,7 @@ export function PracticeCanvas() {
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
           {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
-          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} />}
+          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} syncBlocked={!off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching} />}
           {/* The gateway opens only when the cycle is whole. */}
           {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
@@ -1071,7 +1073,7 @@ function ExemplarShare({ id }: { id: string }) {
  * offers MRB's three gateways as a self-check (published in the programme handbook), and copies the
  * candidate's own reflections as plain text. Evidence files are attached only in the official portal.
  */
-function MrbHandover({ title, reflections }: { title: string; reflections: Reflection[] }) {
+function MrbHandover({ title, reflections, syncBlocked }: { title: string; reflections: Reflection[]; syncBlocked: boolean }) {
   const [copied, setCopied] = useState(false);
   const [showText, setShowText] = useState(false);
   const text = () => {
@@ -1083,7 +1085,7 @@ function MrbHandover({ title, reflections }: { title: string; reflections: Refle
     }
     return lines.join('\n');
   };
-  const copy = async () => { try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { setShowText(true); } };
+  const copy = async () => { if (syncBlocked) return; try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { setShowText(true); } };
   const empty = reflections.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
@@ -1099,11 +1101,12 @@ function MrbHandover({ title, reflections }: { title: string; reflections: Refle
         <Button asChild size="sm" className="gap-1.5 rounded-none">
           <a href={MRB_PORTAL_URL} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open MRB&apos;s portal</a>
         </Button>
-        <Button size="sm" variant="outline" disabled={empty} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy portfolio text'}</Button>
-        {!empty && <Button size="sm" variant="outline" aria-expanded={showText} onClick={() => setShowText((shown) => !shown)}>{showText ? 'Hide portfolio text' : 'Show text to copy manually'}</Button>}
+        <Button size="sm" variant="outline" disabled={empty || syncBlocked} onClick={copy} className="gap-1.5 rounded-none"><Copy className="h-4 w-4" /> {copied ? 'Copied' : 'Copy portfolio text'}</Button>
+        {!empty && !syncBlocked && <Button size="sm" variant="outline" aria-expanded={showText} onClick={() => setShowText((shown) => !shown)}>{showText ? 'Hide portfolio text' : 'Show text to copy manually'}</Button>}
       </div>
       {copied && <p role="status" className="text-sm">Portfolio text copied.</p>}
-      {showText && <label className="block text-sm">Portfolio text<textarea className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
+      {syncBlocked && <p role="status" className="text-sm">Portfolio text will be available when your reflections are up to date. Reconnect or retry syncing if needed.</p>}
+      {showText && !syncBlocked && <label className="block text-sm">Portfolio text<textarea className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
     </Card>
   );
 }
