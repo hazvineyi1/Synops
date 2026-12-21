@@ -43,7 +43,10 @@ export function NotificationsPage() {
 
   const readMutation = useMutation({
     mutationFn: (id: string) => apiFetch(`/notifications/${id}/read`, { method: 'PATCH' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['notifications'] });
+      qc.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+    },
   });
 
   const readAllMutation = useMutation({

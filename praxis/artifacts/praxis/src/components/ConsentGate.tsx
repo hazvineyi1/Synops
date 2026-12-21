@@ -14,13 +14,25 @@ import { ShieldCheck } from "lucide-react";
  * automatically whenever the server's PRIVACY_POLICY_VERSION changes.
  */
 export function ConsentGate() {
-  const { refresh } = useSession();
+  const { refresh, user, stopImpersonating } = useSession();
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  if (user?.impersonating) {
+    return (
+      <main className="fixed inset-0 z-50 flex items-center justify-center bg-background p-4">
+        <div className="w-full max-w-lg rounded-xl border border-border bg-card p-8 shadow-lg">
+          <h1 className="mb-4 font-serif text-2xl font-bold">Privacy acceptance required</h1>
+          <p className="mb-6 text-sm text-muted-foreground">This person has not accepted the current privacy policy. Only they can accept it. Return to your account to continue.</p>
+          <Button type="button" onClick={() => void stopImpersonating()}>Return to my account</Button>
+        </div>
+      </main>
+    );
+  }
+
   async function accept() {
-    if (!checked || saving) return;
+    if (user?.impersonating || !checked || saving) return;
     setSaving(true);
     setError(null);
     try {

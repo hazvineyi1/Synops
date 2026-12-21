@@ -122,10 +122,19 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
       <Card className="rounded-none p-4 space-y-3">
         <div className="text-sm font-medium flex items-center gap-2"><UserPlus className="h-4 w-4" /> Add a person</div>
         <div className="grid md:grid-cols-5 gap-2">
-          <Input placeholder="Email" value={add.email} onChange={(e) => setAdd({ ...add, email: e.target.value })} className="md:col-span-2" />
-          <Input placeholder="First name" value={add.firstName} onChange={(e) => setAdd({ ...add, firstName: e.target.value })} />
-          <Input placeholder="Last name" value={add.lastName} onChange={(e) => setAdd({ ...add, lastName: e.target.value })} />
-          <select className="border rounded-none px-2 text-sm bg-background" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}>
+          <label className="space-y-1 text-xs font-medium md:col-span-2">
+            <span>Email</span>
+            <Input value={add.email} onChange={(e) => setAdd({ ...add, email: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs font-medium">
+            <span>First name</span>
+            <Input value={add.firstName} onChange={(e) => setAdd({ ...add, firstName: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs font-medium">
+            <span>Last name</span>
+            <Input value={add.lastName} onChange={(e) => setAdd({ ...add, lastName: e.target.value })} />
+          </label>
+          <select aria-label="Account role" className="border rounded-none px-2 text-sm bg-background" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}>
             <option value="learner">Learner</option><option value="coach">Tutor</option>{isOwner && <option value="mrb_admin">Administrator</option>}
           </select>
         </div>
@@ -142,11 +151,11 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
       </Card>
 
       <div className="flex flex-wrap gap-2">
-        <Input placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
-        <select className="border rounded-none px-2 text-sm bg-background" value={role} onChange={(e) => setRole(e.target.value)}>
+        <Input aria-label="Search people" placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
+        <select aria-label="Filter by role" className="border rounded-none px-2 text-sm bg-background" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="">Everyone</option><option value="learner">Learners</option><option value="coach">Tutors</option><option value="mrb_admin">Administrators</option>
         </select>
-        <select className="border rounded-none px-2 text-sm bg-background" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select aria-label="Filter by status" className="border rounded-none px-2 text-sm bg-background" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Any status</option><option value="pending">Waiting for approval</option><option value="invited">Invited</option><option value="active">Active</option><option value="suspended">Suspended or removed</option>
         </select>
       </div>
@@ -166,7 +175,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
                 <td>{when(p.lastLoginAt)}</td>
                 <td>
                   {p.role === 'learner' ? (
-                    <select className="border rounded-none px-1 py-1 text-xs bg-background max-w-[10rem]" value="" onChange={(e) => { if (e.target.value) assign.mutate({ id: p.id, tutorIds: [e.target.value] }); }}>
+                    <select aria-label={`Tutor for ${name(p)}`} className="border rounded-none px-1 py-1 text-xs bg-background max-w-[10rem]" value="" onChange={(e) => { if (e.target.value) assign.mutate({ id: p.id, tutorIds: [e.target.value] }); }}>
                       <option value="">{p.tutors ?? 'Assign a tutor'}</option>
                       {(tutorList.data ?? []).map((t) => <option key={t.id} value={t.id}>{name(t)}</option>)}
                     </select>
