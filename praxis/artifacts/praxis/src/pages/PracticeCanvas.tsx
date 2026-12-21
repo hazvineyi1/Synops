@@ -223,6 +223,17 @@ export function PracticeCanvas() {
   // Only when guidance is on; with Eve off, fields fall back to writing directly on the page.
   const [eveField, setEveField] = useState<string | null>(null);
   const openEve = guided && !readOnly && eveOn ? (s: string) => setEveField(s) : undefined;
+  const portfolioSyncBlocked = !off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching;
+
+  if (reviewPortfolio && cc) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-4">
+        <button onClick={() => navigate('/practice/c/' + id)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" /> Back to your reflections</button>
+        {off.online && off.pending.length > 0 && <Button size="sm" variant="outline" disabled={off.flushing} onClick={off.flush}>{off.flushing ? 'Syncing...' : 'Sync now'}</Button>}
+        <MrbHandover title={cc.title} reflections={reflections} syncBlocked={portfolioSyncBlocked} />
+      </div>
+    );
+  }
 
   return (
     <div className={`max-w-6xl mx-auto space-y-4 ${themeClass}`}>
@@ -346,7 +357,7 @@ export function PracticeCanvas() {
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
           {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
-          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} syncBlocked={!off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching} />}
+          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} syncBlocked={portfolioSyncBlocked} />}
           {/* The gateway opens only when the cycle is whole. */}
           {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
