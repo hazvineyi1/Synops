@@ -39,6 +39,7 @@ export function SignInPage() {
   const [, setLocation] = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState<"student" | "admin" | null>(null);
@@ -80,6 +81,7 @@ export function SignInPage() {
   const accentText = textOn(accent);
 
   const onSubmit = async (e: React.FormEvent) => {
+    setShowPassword(false);
     e.preventDefault();
     setError(null);
     setBusy(true);
@@ -194,10 +196,17 @@ export function SignInPage() {
               <label htmlFor="password" className="block text-sm font-medium text-white/80">Password</label>
               <Link href="/forgot-password" className="text-xs hover:opacity-80" style={{ color: accent }}>Forgot password?</Link>
             </div>
-            <input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)}
+            <input id="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)}
               className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-white focus:outline-none focus:ring-2"
               style={{ ['--tw-ring-color' as any]: accent }} onFocus={(e) => (e.currentTarget.style.borderColor = accent)} onBlur={(e) => (e.currentTarget.style.borderColor = '')} />
           </div>
+
+          {isMrbHub && (
+            <button type="button" aria-controls="password" onClick={() => setShowPassword((show) => !show)}
+              className="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-white underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+              {showPassword ? "Hide password" : "Show password"}
+            </button>
+          )}
 
           {mfaRequired && (
             <div className="space-y-2">
