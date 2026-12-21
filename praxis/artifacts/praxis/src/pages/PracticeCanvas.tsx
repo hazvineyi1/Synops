@@ -290,7 +290,7 @@ export function PracticeCanvas() {
           {!submitted && (
             <div className="space-y-4">
               <div>
-                <div className="ed-overline text-muted-foreground">{lit[stage.key] ? 'Worked, refine or add more' : `Step ${CYCLE.findIndex((s) => s.key === stage.key) + 1} of 4 · your focus now`}</div>
+                <div className="ed-overline text-muted-foreground">{lit[stage.key] ? 'Reflection saved. You can add more.' : `Step ${CYCLE.findIndex((s) => s.key === stage.key) + 1} of 4 · your focus now`}</div>
                 <h2 className="ed-h2 mt-1">{stage.focus}</h2>
                 <div className="mt-2 border-l-2 border-primary/40 pl-3">
                   <div className="ed-overline text-muted-foreground">How to respond</div>
@@ -369,7 +369,7 @@ function GuidanceStrip({ cc }: { cc: any }) {
   const [open, setOpen] = useState<string | null>(null);
   if (!cc) return null;
   const items = [
-    { k: 'gateway', label: isMrbHub ? "MRB's three gateways" : 'How this is reviewed', icon: CheckCircle2, body: cc.gateway_guidance },
+    { k: 'gateway', label: isMrbHub ? "MRB’s three review criteria" : 'How this is reviewed', icon: CheckCircle2, body: cc.gateway_guidance },
     { k: 'example', label: 'Example', icon: BookOpen, body: cc.example_assignment },
   ].filter((i) => i.body);
   if (!items.length) return null;
@@ -523,19 +523,19 @@ function TwinPanel({ me, cc, reflections, readOnly, onSaved, coachName = 'Mutale
     <Card className="rounded-none p-5 space-y-4 border-primary/20">
       <div>
         <div className="ed-overline text-foreground">What {coachName} is learning about how you lead</div>
-        <p className="text-xs text-muted-foreground mt-1">This is the model your coach holds{name ? `, ${name}` : ''}, drawn only from your own words. {coachName} remembers it so you do not have to, and uses it to make its questions personal. It never replaces your thinking.</p>
+        <p className="text-xs text-muted-foreground mt-1">{coachName} uses what you write to ask questions about your work. You decide what to take from it and what to write.</p>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="border border-border p-3">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Your prior practice, in your words</div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Your work situation</div>
           <p className="text-sm mt-1 whitespace-pre-wrap">{(isMrbHub ? readMrbOpeningSituation(cc.justification) : undefined) || cc.justification?.trim() || `Not captured yet. Tell ${coachName} why this credential fits your real work.`}</p>
         </div>
         <div className="border border-border p-3 flex items-center gap-3">
           <ReflectiveRing earned={earned} total={MOVES.length} />
           <div className="min-w-0">
-            <div className="text-sm font-medium">Reflective range</div>
-            <div className="text-xs text-muted-foreground">{complete ? 'Full range explored. Strong work.' : `${earned} of ${MOVES.length} moves explored, tap one to add it`}</div>
+            <div className="text-sm font-medium">Reflection progress</div>
+            <div className="text-xs text-muted-foreground">{complete ? 'Full range explored. Strong work.' : `${earned} of ${MOVES.length} areas explored. Choose one to reflect on it.`}</div>
           </div>
         </div>
       </div>
@@ -586,12 +586,12 @@ function TwinPanel({ me, cc, reflections, readOnly, onSaved, coachName = 'Mutale
 
         {complete && (
           <div className="flex items-center gap-2 border border-primary/30 bg-primary/5 p-2.5 text-xs font-medium text-primary">
-            <Trophy className="h-4 w-4" /> Full reflective range: you have worked every move of the cycle.
+            <Trophy className="h-4 w-4" /> You have reflected in all eight areas.
           </div>
         )}
       </div>
 
-      <p className="text-[11px] text-muted-foreground border-t border-border pt-2">Cognitive twin and co-regulation with AI. {coachName} carries the memory and the structure, beneficial offloading, so your attention stays on the thinking that only you can do.</p>
+      <p className="text-[11px] text-muted-foreground border-t border-border pt-2">{coachName} helps you reflect. MRB’s human reviewers make credential decisions.</p>
     </Card>
   );
 }
@@ -687,7 +687,7 @@ function PredictionPanel({ id, reflections, readOnly, onChange, showList = true,
             <textarea value={actual} onChange={(e) => { setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
           <div className="flex justify-end">
-            <Button size="sm" disabled={busy || (!expected.trim() && !actual.trim())} onClick={save} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Log prediction</Button>
+            <Button size="sm" disabled={busy || (!expected.trim() && !actual.trim())} onClick={save} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Save what you expected</Button>
           </div>
         </div>
       )}
@@ -815,12 +815,13 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
               requestAnimationFrame(() => editorRef.current?.focus());
             }}>Use the situation I already wrote</Button>
           )}
-          <textarea ref={editorRef} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..."
+          <textarea ref={editorRef} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..." aria-describedby={isMrbHub ? 'mrb-reflection-draft-help' : undefined}
             className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <AnonymityNote />
+          {isMrbHub && <p id="mrb-reflection-draft-help" className="text-xs text-muted-foreground">Your draft stays in this browser. Select Save reflection to add it to your portfolio. If you save offline, it will sync when you reconnect.</p>}
           {saveError && <p role="alert" className="text-sm text-destructive">This reflection could not be saved. Your text is still here. Copy it before leaving, or try saving again.</p>}
           <div className="flex justify-end">
-            <Button size="sm" disabled={!content.trim() || busy} onClick={submitReflection} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Add to reflection</Button>
+            <Button size="sm" disabled={!content.trim() || busy} onClick={submitReflection} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> {busy && isMrbHub ? 'Saving…' : isMrbHub ? 'Save reflection' : 'Add to reflection'}</Button>
           </div>
         </div>
       )}
@@ -964,7 +965,7 @@ function AttestationPanel({ id, readOnly }: { id: string; readOnly: boolean }) {
 
   return (
     <Card className="rounded-none p-5 space-y-3">
-      <div className="flex items-center gap-2 ed-overline text-foreground"><ShieldCheck className="h-4 w-4 text-primary" /> Third-party attestation</div>
+      <div className="flex items-center gap-2 ed-overline text-foreground"><ShieldCheck className="h-4 w-4 text-primary" /> Ask a witness to confirm what happened</div>
       <p className="text-xs text-muted-foreground">Ask someone who was there, a manager, a colleague, or someone you lead, to confirm the real event happened and that it was you. Create a link and send it to them yourself. Their confirmation is the strongest proof your portfolio can carry.</p>
 
       {list.length > 0 && (
@@ -998,7 +999,7 @@ function AttestationPanel({ id, readOnly }: { id: string; readOnly: boolean }) {
           <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} placeholder="What should they confirm? e.g. That I led the ward through the night the power failed, in March." className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="Their name (optional, just for your reference)" className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <div className="flex justify-end">
-            <Button size="sm" disabled={!prompt.trim() || create.isPending} onClick={() => create.mutate()} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Create attestation link</Button>
+            <Button size="sm" disabled={!prompt.trim() || create.isPending} onClick={() => create.mutate()} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Create a witness link</Button>
           </div>
         </div>
       )}
@@ -1089,10 +1090,10 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
   const empty = reflections.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
-      <div className="ed-overline text-muted-foreground">Taking it to MRB</div>
+      <div className="ed-overline text-muted-foreground">Submit in MRB’s portal</div>
       <p className="text-sm">When you’re ready, copy your portfolio text. In MRB’s portal, paste the text and attach evidence from your device. MRB receives and reviews your submission there.</p>
       <div className="text-sm space-y-1.5">
-        <div className="text-xs font-medium text-muted-foreground">Check your work against MRB&apos;s three gateways</div>
+        <div className="text-xs font-medium text-muted-foreground">Before submitting, check these three MRB review criteria</div>
         <div>1. A relevant activity from your practice</div>
         <div>2. Your personal contribution is clear</div>
         <div>3. Your learning from practice is shown</div>
@@ -1105,7 +1106,7 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
         {!empty && !syncBlocked && <Button size="sm" variant="outline" aria-expanded={showText} onClick={() => setShowText((shown) => !shown)}>{showText ? 'Hide portfolio text' : 'Show text to copy manually'}</Button>}
       </div>
       {copied && <p role="status" className="text-sm">Portfolio text copied.</p>}
-      {syncBlocked && <p role="status" className="text-sm">Portfolio text will be available when your reflections are up to date. Reconnect or retry syncing if needed.</p>}
+      {syncBlocked && <p role="status" className="text-sm">Portfolio copy is paused until your saved reflections reach the Hub. If you are offline, reconnect to finish saving.</p>}
       {showText && !syncBlocked && <label className="block text-sm">Portfolio text<textarea className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
     </Card>
   );
