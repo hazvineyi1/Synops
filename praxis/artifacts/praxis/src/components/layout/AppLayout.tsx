@@ -334,7 +334,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         items: [
           ...(isMrbHub ? [] : [{ label: t('nav.reviewQueue', 'Review queue'), href: '/practice/review', icon: ClipboardCheck }]),
           { label: t('nav.myCandidates', 'My candidates'), href: '/practice/tutoring', icon: UserCheck },
-          { label: t('nav.learners'), href: '/coach', icon: Users },
+          ...(isMrbHub ? [] : [{ label: t('nav.learners'), href: '/coach', icon: Users }]),
         ],
       }];
     }
