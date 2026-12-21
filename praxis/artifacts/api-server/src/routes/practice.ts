@@ -558,7 +558,7 @@ router.post("/practice/me/credentials/:id/reflections", requireAuth, async (req,
   const pc = Number.isFinite(Number(pasteCount)) ? Math.max(0, Math.min(999, Math.round(Number(pasteCount)))) : 0;
   const ins = await rows(sql`
     INSERT INTO reflection_entries (candidate_credential_id, stage, content, source, typed_ms, paste_count)
-    VALUES (${req.params.id}, ${stage || "note"}, ${String(content).slice(0, 8000)}, ${src}, ${tms}, ${pc}) RETURNING *`);
+    VALUES (${req.params.id}, ${stage || "note"}, ${hubMode() === "mrb" ? String(content) : String(content).slice(0, 8000)}, ${src}, ${tms}, ${pc}) RETURNING *`);
   res.status(201).json(ins[0]);
 });
 
