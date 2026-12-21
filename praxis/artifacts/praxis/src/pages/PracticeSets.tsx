@@ -16,7 +16,7 @@ type Member = { id: string; name: string; role: string };
 type TopicRow = { id: string; title: string; status: string; round: number; author: string; is_author: boolean; question_count: number };
 type Post = { id: string; kind: string; body: string; round: number; author: string; is_mine: boolean; created_at: string };
 
-const STATUS_LABEL: Record<string, string> = { questions: 'Asking questions', lenses: 'Finding lenses', closed: 'Closed' };
+const STATUS_LABEL: Record<string, string> = { questions: 'Asking questions', lenses: 'Considering explanations', closed: 'Closed' };
 
 // ── List of my sets ────────────────────────────────────────────────────────────────────────────
 export function PracticeSets() {
@@ -188,10 +188,10 @@ export function PracticeTopic() {
   const isQuestions = t.status === 'questions';
   const isLenses = t.status === 'lenses';
   const isClosed = t.status === 'closed';
-  const kindLabel: Record<string, string> = { question: 'Question', answer: 'Answer', lens: 'Lens' };
+  const kindLabel: Record<string, string> = { question: 'Question', answer: 'Answer', lens: 'Possible explanation' };
 
   // What the compose box does depends on who you are and the phase.
-  const composeLabel = isClosed ? '' : t.isAuthor ? 'Answer the questions' : isLenses ? 'Propose a lens' : 'Ask a question';
+  const composeLabel = isClosed ? '' : t.isAuthor ? 'Answer the questions' : isLenses ? 'Suggest an explanation' : 'Ask a question';
   const composePlaceholder = t.isAuthor
     ? 'Answer what the group has asked so far. Posting an answer opens the next round of questions.'
     : isLenses
@@ -240,16 +240,16 @@ export function PracticeTopic() {
           )}
           <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder={composePlaceholder} className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
           <div className="mt-2 flex items-center gap-2">
-            <Button size="sm" className="gap-1.5" disabled={busy || !body.trim()} onClick={post}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Post {composeLabel.toLowerCase().startsWith('ask') ? 'question' : composeLabel.toLowerCase().startsWith('propose') ? 'lens' : 'answer'}</Button>
+            <Button size="sm" className="gap-1.5" disabled={busy || !body.trim()} onClick={post}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Post {composeLabel.toLowerCase().startsWith('ask') ? 'question' : composeLabel.toLowerCase().startsWith('suggest') ? 'explanation' : 'answer'}</Button>
             {t.isAuthor && (
               <Button size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={advance}>
-                {isQuestions ? 'Move to finding lenses' : 'Close this topic'}
+                {isQuestions ? 'Move to possible explanations' : 'Close this topic'}
               </Button>
             )}
           </div>
         </div>
       )}
-      {isClosed && <div className="text-sm text-muted-foreground flex items-center gap-2"><Lock className="h-4 w-4" /> This topic is closed. The lenses proposed here are put forward for the library and curated afterwards.</div>}
+      {isClosed && <div className="text-sm text-muted-foreground flex items-center gap-2"><Lock className="h-4 w-4" /> This discussion is closed. You can still read it. Suggested explanations may be reviewed for the library.</div>}
     </div>
   );
 }
