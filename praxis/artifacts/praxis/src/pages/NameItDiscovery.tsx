@@ -60,7 +60,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
     try {
       const r = await apiFetch<{ lenses: Lens[] }>(`/practice/name/phenomena/${encodeURIComponent(p.id)}/lenses`);
       setLenses(r.lenses ?? []);
-    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not load lenses.'); }
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not load possible explanations.'); }
     finally { setLensBusy(false); }
   };
 
@@ -125,7 +125,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
         )}
         {phenoms && (
           <div>
-            <div className="ed-overline text-muted-foreground mb-2">This might be about… which rings truest?</div>
+            <div className="ed-overline text-muted-foreground mb-2">What might explain what happened?</div>
             <div className="grid sm:grid-cols-2 gap-2">
               {phenoms.map((p) => (
                 <button
@@ -138,7 +138,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-muted-foreground mt-2">These are possibilities, not a diagnosis. Pick the one closest to your experience, or re-run if none fit.</p>
+            <p className="text-[11px] text-muted-foreground mt-2">These are suggestions, not conclusions. Choose the one that best fits your experience. If none fits, try again.</p>
           </div>
         )}
       </div>
@@ -147,7 +147,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
       {chosenPhenom && (
         <div>
           <div className="ed-overline text-muted-foreground mb-2">Ideas that might explain "{chosenPhenom.label.toLowerCase()}"</div>
-          {lensBusy && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding lenses…</div>}
+          {lensBusy && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Looking for possible explanations…</div>}
           <div className="space-y-2">
             {(lenses ?? []).map((l) => (
               <button
@@ -164,7 +164,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
               </button>
             ))}
           </div>
-          {chosenLens && <p className="text-[11px] text-muted-foreground mt-2">You chose this, {cn} did not. Next, test whether it really fits.</p>}
+          {chosenLens && <p className="text-[11px] text-muted-foreground mt-2">You chose this idea. Next, check it against what actually happened.</p>}
         </div>
       )}
 
