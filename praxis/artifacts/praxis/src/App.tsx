@@ -176,6 +176,7 @@ function MrbAdminGate() {
 function DashboardGate(props: any) {
   const { user } = useSession();
   if (isMrbHub && isHubAdminRole(user?.role)) return <Redirect to="/mrb-admin" />;
+  if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/tutoring" replace />;
   return <Dashboard {...props} />;
 }
 
