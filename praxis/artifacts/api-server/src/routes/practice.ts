@@ -1254,7 +1254,7 @@ router.get("/practice/tutoring", requireAuth, async (req, res) => {
       const tutees = await rows(sql`
         SELECT u.id, u.first_name, u.last_name, u.email,
           COALESCE((SELECT json_agg(json_build_object('id', cc.id, 'title', pc.title, 'sort', cc.sort, 'status', cc.status,
-            'justification', cc.justification, 'plan_approved_at', cc.plan_approved_at) ORDER BY cc.sort, cc.created_at)
+            'justification', CASE WHEN ${hubMode() === "mrb"} AND starts_with(cc.justification, ${MRB_OPENING_SITUATION_PREFIX}) THEN NULL ELSE cc.justification END, 'plan_approved_at', cc.plan_approved_at) ORDER BY cc.sort, cc.created_at)
             FROM candidate_credentials cc JOIN practice_credentials pc ON pc.id = cc.credential_id
             WHERE cc.candidate_id = u.id), '[]'::json) AS plan
         FROM tutor_assignments ta JOIN users u ON u.id = ta.candidate_id
@@ -1610,6 +1610,9 @@ export async function insertCoachMessage(ccId: string, role: string, content: st
   }
 }
 
+// Work-first text is a learner-only draft until explicitly saved as a reflection.
+const MRB_OPENING_SITUATION_PREFIX = "MRB starting situation (v1):\n";
+
 /** Load the individualising context (name, prior reason, reflection so far) for a candidate credential. */
 async function coachContext(uid: string, ccId?: string): Promise<{ title?: string; brief?: string; context?: string }> {
   if (!ccId) return {};
@@ -1621,7 +1624,10 @@ async function coachContext(uid: string, ccId?: string): Promise<{ title?: strin
     const refs = await rows<{ stage: string; content: string }>(sql`SELECT stage, content FROM reflection_entries WHERE candidate_credential_id = ${ccId} ORDER BY created_at`);
     const u = await rows<{ first_name: string | null }>(sql`SELECT first_name FROM users WHERE id = ${uid} LIMIT 1`);
     const parts = [`Name: ${u[0]?.first_name || "the candidate"}.`];
-    if (head[0].justification) parts.push(`Why they chose this credential (their own prior-practice reason): ${head[0].justification}`);
+    const reason = head[0].justification;
+    if (reason && !(hubMode() === "mrb" && reason.startsWith(MRB_OPENING_SITUATION_PREFIX))) {
+      parts.push(`Why they chose this credential (their own prior-practice reason): ${reason}`);
+    }
     if (refs.length) parts.push(`Their reflection so far, in their own words: ${refs.map((r) => `(${r.stage}) ${r.content}`).join(" | ")}`);
     return { title: head[0].title, brief: head[0].activity_brief ?? undefined, context: parts.join("\n") };
   } catch { return {}; }

@@ -160,7 +160,7 @@ export function PracticeCanvas() {
   const { guided, coachName, themeClass, audience } = demoProfile(brand?.displayName);
   const { data: mine = [] } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
   const cc = mine.find((m) => m.id === id);
-  const { data: reflections = [] } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
+  const { data: reflections = [], isSuccess: reflectionsLoaded } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
   const { data: existingEvidence = [] } = useQuery({ queryKey: ['practice-evidence', id], queryFn: () => apiFetch<Evidence[]>(`/practice/me/credentials/${id}/evidence`), enabled: !!id && !isMrbHub });
   const evidence = isMrbHub ? [] : existingEvidence;
 
@@ -306,7 +306,7 @@ export function PracticeCanvas() {
               {stage.key === 'e' && (
                 <>
                   {!isMrbHub && <EvidencePanel id={id} evidence={evidence} readOnly={readOnly} onChange={invalidate} off={off} showList={false} />}
-                  <ReflectionPanel key="e" id={id} reflections={reflections} readOnly={readOnly} onChange={invalidate} off={off} focusStages={['description']} showTimeline={false} heading="Describe what happened" starters={stage.starters} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} coachName={coachName} />
+                  <ReflectionPanel key="e" id={id} reflections={reflections} readOnly={readOnly} onChange={invalidate} off={off} focusStages={['description']} showTimeline={false} heading="Describe what happened" openingSituation={isMrbHub && reflectionsLoaded ? readMrbOpeningSituation(cc?.justification) : undefined} starters={stage.starters} onLearnerWrote={handleLearnerWrote} onAskEve={openEve} coachName={coachName} />
                 </>
               )}
               {stage.key === 'r' && (
@@ -527,7 +527,7 @@ function TwinPanel({ me, cc, reflections, readOnly, onSaved, coachName = 'Mutale
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="border border-border p-3">
           <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Your prior practice, in your words</div>
-          <p className="text-sm mt-1 whitespace-pre-wrap">{cc.justification?.trim() || `Not captured yet. Tell ${coachName} why this credential fits your real work.`}</p>
+          <p className="text-sm mt-1 whitespace-pre-wrap">{(isMrbHub ? readMrbOpeningSituation(cc.justification) : undefined) || cc.justification?.trim() || `Not captured yet. Tell ${coachName} why this credential fits your real work.`}</p>
         </div>
         <div className="border border-border p-3 flex items-center gap-3">
           <ReflectiveRing earned={earned} total={MOVES.length} />
@@ -707,7 +707,14 @@ function AnonymityNote() {
   );
 }
 
-function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages, showTimeline = true, heading = 'Reflection', starters, onLearnerWrote, onAskEve, coachName = 'Eve' }: { id: string; reflections: Reflection[]; readOnly: boolean; onChange: () => void; off: ReturnType<typeof useOffline>; focusStages?: string[]; showTimeline?: boolean; heading?: string; starters?: readonly string[]; onLearnerWrote?: (text: string) => void; onAskEve?: (stage: string) => void; coachName?: string }) {
+const MRB_OPENING_SITUATION_PREFIX = 'MRB starting situation (v1):\n';
+function readMrbOpeningSituation(value: string | null | undefined) {
+  return value?.startsWith(MRB_OPENING_SITUATION_PREFIX)
+    ? value.slice(MRB_OPENING_SITUATION_PREFIX.length).trim() || undefined
+    : undefined;
+}
+
+function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages, showTimeline = true, heading = 'Reflection', starters, onLearnerWrote, onAskEve, coachName = 'Eve', openingSituation }: { id: string; openingSituation?: string; reflections: Reflection[]; readOnly: boolean; onChange: () => void; off: ReturnType<typeof useOffline>; focusStages?: string[]; showTimeline?: boolean; heading?: string; starters?: readonly string[]; onLearnerWrote?: (text: string) => void; onAskEve?: (stage: string) => void; coachName?: string }) {
   const draftKey = `refl_${id}_${focusStages ? focusStages.join('-') : 'all'}`;
   const stagesToShow = focusStages ? GIBBS.filter((g) => focusStages.includes(g.key)) : GIBBS;
   const [stage, setStage] = useState(focusStages ? focusStages[0] : 'note');
@@ -717,6 +724,11 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
   useEffect(() => { saveDraft(draftKey, content); }, [content, draftKey]);
   const endpoint = `/practice/me/credentials/${id}/reflections`;
   const pendingReflections = off.pending.filter((p) => p.kind === 'reflection');
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const [savedInPanel, setSavedInPanel] = useState(false);
+  const canReuseOpening = !!openingSituation && stage === 'description' && !content && !busy && !savedInPanel
+    && !reflections.some((r) => r.stage === 'description')
+    && !pendingReflections.some((p) => p.stage === 'description');
   const timeline = reflections.filter((r) => r.stage !== 'prediction' && r.stage !== 'surprise');
   const prov = useCaptureProvenance();
 
@@ -735,6 +747,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
       if (typeof navigator !== 'undefined' && !navigator.onLine) { queueDraft(); return; }
       try { await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(payload) }); }
       catch { queueDraft(); return; }
+      setSavedInPanel(true);
       clearDraft();
       onChange();
       onLearnerWrote?.(text);
@@ -794,7 +807,13 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
               ))}
             </div>
           )}
-          <textarea value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..."
+          {canReuseOpening && openingSituation && (
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+              setContent((current) => current || openingSituation);
+              requestAnimationFrame(() => editorRef.current?.focus());
+            }}>Use the situation I already wrote</Button>
+          )}
+          <textarea ref={editorRef} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..."
             className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <AnonymityNote />
           {saveError && <p role="alert" className="text-sm text-destructive">This reflection could not be saved. Your text is still here. Copy it before leaving, or try saving again.</p>}

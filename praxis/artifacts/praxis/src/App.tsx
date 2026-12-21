@@ -176,7 +176,14 @@ function MrbAdminGate() {
 function DashboardGate(props: any) {
   const { user } = useSession();
   if (isMrbHub && isHubAdminRole(user?.role)) return <Redirect to="/mrb-admin" />;
+  if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/tutoring" replace />;
   return <Dashboard {...props} />;
+}
+
+function CoachLearnersGate() {
+  const { user } = useSession();
+  if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/tutoring" replace />;
+  return <CoachLearners />;
 }
 
 function HomeRedirect() {
@@ -401,7 +408,7 @@ function Routes() {
         <ProtectedRoute path="/coach/submissions" component={CoachSubmissions} />
         <ProtectedRoute path="/coaching/health" component={CoachingHealth} />
         <ProtectedRoute path="/coaching/sections" component={CoachingMatching} />
-        <ProtectedRoute path="/coach" component={CoachLearners} />
+        <ProtectedRoute path="/coach" component={CoachLearnersGate} />
         <ProtectedRoute path="/org/members" component={OrgMembers} />
         <ProtectedRoute path="/admin/partners" component={AdminPartners} />
         <ProtectedRoute path="/delivery" component={Delivery} />

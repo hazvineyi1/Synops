@@ -86,9 +86,17 @@ export function NotificationsPage() {
           return (
             <div
               key={n.id}
+              role="button"
+              tabIndex={0}
               onClick={() => handleClick(n)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  if (!e.repeat) void handleClick(n);
+                }
+              }}
               className={cn(
-                "flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors hover:bg-muted/50",
+                "flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors hover:bg-muted/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                 !n.read ? "border-l-4 border-l-blue-500 bg-blue-50/30 dark:bg-blue-950/20 border-blue-100 dark:border-blue-900" : "border-border"
               )}
             >
