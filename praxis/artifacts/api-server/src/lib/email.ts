@@ -44,10 +44,12 @@ const esc = (s: string) => s.replace(/[<>&]/g, (c) => (c === "<" ? "&lt;" : c ==
  * Set-password / reset email. `mode` = "invite" (new account) or "reset" (existing). Returns the
  * send result so callers can report emailed vs. link-to-copy.
  */
-export async function sendSetPasswordEmail(to: string, name: string | null, link: string, mode: "invite" | "reset"): Promise<{ ok: boolean; error?: string }> {
+export async function sendSetPasswordEmail(to: string, name: string | null, link: string, mode: "invite" | "reset", expiresHours = 1): Promise<{ ok: boolean; error?: string }> {
   const who = name ? esc(name) : "there";
   const product = productName();
   const heading = mode === "invite" ? `You've been given access to ${product}` : `Reset your ${product} password`;
+  const expiry = expiresHours === 1 ? "1 hour" : `${expiresHours} hours`;
+  const recovery = mode === "invite" ? "If the link is expired, go to the sign-in page and select Forgot password, or ask your programme administrator for a new invitation." : "If the link is expired, return to sign-in and select Forgot password.";
   const lead = mode === "invite"
     ? "An account has been created for you. Set a password to sign in."
     : "Use the button below to set a new password. If you did not request this, you can ignore this email.";
@@ -57,9 +59,10 @@ export async function sendSetPasswordEmail(to: string, name: string | null, link
     <p style="margin:0 0 4px">Hi ${who},</p>
     <p style="margin:0 0 16px;color:#4B5B57">${lead}</p>
     <p style="margin:0 0 20px"><a href="${link}" style="background:#0F6E56;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block">Set your password</a></p>
-    <p style="margin:0 0 8px;color:#4B5B57;font-size:13px">Or paste this link into your browser (it expires in 1 hour):</p>
+    <p style="margin:0 0 8px;color:#4B5B57;font-size:13px">Or paste this link into your browser (it expires in ${expiry}):</p>
     <p style="margin:0;font-size:12px;word-break:break-all;color:#185FA5">${esc(link)}</p>
+    <p style="font-size:13px">${recovery}</p>
   </div></body></html>`;
-  const text = `${heading}\n\nHi ${who},\n${lead}\n\nSet your password: ${link}\n(This link expires in 1 hour.)`;
+  const text = `${heading}\n\nHi ${who},\n${lead}\n\nSet your password: ${link}\n(This link expires in ${expiry}.)\n${recovery}`;
   return sendEmail({ to, subject: heading, html, text });
 }

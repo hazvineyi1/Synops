@@ -14,11 +14,12 @@ export function ForcePasswordChange() {
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [visible,setVisible]=useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (pw.length < 8) { setError('Use at least 8 characters.'); return; }
+    if (pw.length < 10) { setError('Use at least 10 characters.'); return; }
     if (pw !== confirm) { setError('The two passwords do not match.'); return; }
     setBusy(true);
     try {
@@ -43,13 +44,14 @@ export function ForcePasswordChange() {
         <form onSubmit={submit} className="space-y-3">
           <label className="block text-sm">
             <span className="mb-1 block font-medium">New password</span>
-            <Input type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} placeholder="At least 8 characters" />
+            <Input type={visible ? "text" : "password"} autoFocus minLength={10} maxLength={200} required autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="At least 10 characters" />
           </label>
           <label className="block text-sm">
             <span className="mb-1 block font-medium">Confirm new password</span>
-            <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Re-enter your password" />
+            <Input type={visible ? "text" : "password"} minLength={10} maxLength={200} required autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Re-enter your password" />
           </label>
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          <button type="button" aria-pressed={visible} className="text-sm underline" onClick={()=>setVisible(v=>!v)}>{visible?"Hide passwords":"Show passwords"}</button>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <Button type="submit" className="w-full" disabled={busy}>{busy ? 'Saving…' : 'Set password and continue'}</Button>
         </form>
         <p className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground">

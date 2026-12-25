@@ -6,6 +6,7 @@ describe("mfaPolicy", () => {
     expect(mfaRequiredForRole("super_admin")).toBe(true);
     expect(mfaRequiredForRole("partner_admin")).toBe(true);
     expect(mfaRequiredForRole("org_admin")).toBe(true);
+    expect(mfaRequiredForRole("mrb_admin")).toBe(true);
   });
 
   it("does not require 2FA for non-admin roles", () => {

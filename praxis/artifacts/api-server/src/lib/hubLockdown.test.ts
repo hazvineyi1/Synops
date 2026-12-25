@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { hubAdminMayCall, firstSegment } from "./hubAdminAccess";
+import { hubAdminMayCall, firstSegment, mrbOwnerMfaMayCall } from "./hubAdminAccess";
 
 // The MRB hub must show the platform owner and the MRB admin the hub only. This is the allow-list
 // the server enforces; learners and tutors are never restricted by it.
@@ -36,5 +36,18 @@ describe("restricted programme lead", () => {
   });
   it.each([["GET","/mrb-admin/people"],["POST","/mrb-admin/people"],["PATCH","/mrb-admin/people/other"],["POST","/mrb-admin/cohort-start"],["DELETE","/mrb-admin/cohort-start/a"],["PUT","/mrb-admin/checkin/cohorts/a"],["GET","/mrb-admin/checkin/me"],["POST","/mrb-admin/checkin/me/before"],["GET","/practice/framework"],["POST","/practice/credentials"],["GET","/practice/sets/mine"],["POST","/auth/demo-login"],["PUT","/brand/theme"],["GET","/users"],["GET","/platform"],["GET","/mrb-admin/checkin/cohorts/a/extra"]])("denies unneeded or elevated access: %s %s",(method,path)=>{
     expect(hubAdminMayCall(role,path,method)).toBe(false);
+  });
+});
+
+describe("MRB owner MFA enrollment API gate", () => {
+  const owner = {role:"super_admin",mfaEnabled:false,email:"fictional@example.invalid"};
+  it.each([["GET","/auth/me"],["GET","/auth/mfa/factors"],["POST","/auth/mfa/totp/setup"],["POST","/auth/mfa/totp/verify"],["POST","/auth/mfa/passkey/register/options"],["POST","/auth/mfa/passkey/register/verify"],["POST","/auth/logout"],["POST","/consent"],["GET","/brand/theme"]])("allows owner enrollment/session operation %s %s",(method,path)=>expect(mrbOwnerMfaMayCall(owner,path,method)).toBe(true));
+  it.each([["GET","/mrb-admin/people"],["POST","/mrb-admin/cohort-start"],["DELETE","/mrb-admin/cohort-start/a"],["PUT","/mrb-admin/checkin/cohorts/a"],["GET","/mrb-admin/cohort-start"],["POST","/practice/sets"],["PUT","/mrb-admin/settings"],["POST","/auth/demo-login"],["POST","/auth/impersonate"],["PUT","/brand/theme"],["GET","/auth/mfa/totp/setup"]])("denies privileged owner action before enrollment %s %s",(method,path)=>expect(mrbOwnerMfaMayCall(owner,path,method)).toBe(false));
+  it("does not change an enrolled owner's permissions or programme lead role",()=>{
+    expect(mrbOwnerMfaMayCall({...owner,mfaEnabled:true},"/mrb-admin/cohort-start","POST")).toBe(true);
+    expect(mrbOwnerMfaMayCall({role:"mrb_programme_lead",mfaEnabled:false},"/mrb-admin/cohort-start/a","POST")).toBe(true);
+    expect(mrbOwnerMfaMayCall({role:"learner",mfaEnabled:false},"/practice/me","GET")).toBe(true);
+    expect(mrbOwnerMfaMayCall({role:"mrb_admin",mfaEnabled:false},"/mrb-admin/people","GET")).toBe(false);
+    expect(mrbOwnerMfaMayCall({role:"mrb_admin",mfaEnabled:true},"/mrb-admin/people","GET")).toBe(true);
   });
 });

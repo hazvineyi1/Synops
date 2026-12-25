@@ -1,4 +1,4 @@
-import { FACILITATOR_ROLES } from "./roles";
+import { FACILITATOR_ROLES, ROLE } from "./roles";
 
 /**
  * Two-factor policy: which roles MUST have 2FA enabled.
@@ -10,7 +10,7 @@ import { FACILITATOR_ROLES } from "./roles";
  * gate). This mirrors how Canvas/Okta roll out an org-wide 2FA requirement without
  * locking existing admins out.
  */
-const MFA_REQUIRED_ROLES = new Set<string>(FACILITATOR_ROLES);
+const MFA_REQUIRED_ROLES = new Set<string>([...FACILITATOR_ROLES, ROLE.MRB_ADMIN]);
 
 export function mfaRequiredForRole(role: string): boolean {
   return MFA_REQUIRED_ROLES.has(role);

@@ -265,6 +265,7 @@ function FocusRoute({
         if (user?.mustChangePassword) return <ForcePasswordChange />;
         if (user?.consentRequired) return <ConsentGate />;
         if (isMrbHub && user?.role === "mrb_programme_lead" && path !== "/cohort-start") return <Redirect to="/cohort-start" />;
+        if (isMrbHub && user?.role === "super_admin" && user.mfaSetupRequired) return <MfaGate />;
         return <Component params={params} />;
       }}
     </Route>

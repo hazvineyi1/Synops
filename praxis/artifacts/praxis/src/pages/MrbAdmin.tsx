@@ -22,7 +22,6 @@ type TutorRow = { id: string; email: string; firstName: string | null; lastName:
 type Overview = { learners: number; tutors: number; pending: number; active7: number; inactive14: number; chosen: number; submitted: number; reviewed: number; learnersWithoutTutor: number };
 type JoinLink = { code: string; role: string; label: string | null; requiresApproval: boolean; active: boolean; uses: number; url: string };
 type Msg = { id: string; kind: string; audience: string; subject: string; body: string; link: string | null; recipients: number; emailed: number; createdAt: string; sender: string };
-type Settings = { gradebookEnabled: boolean; gradingMode: string; gradingModes: string[] };
 
 const name = (p: { firstName: string | null; lastName: string | null; email: string }) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.email;
 const when = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never');
@@ -30,7 +29,6 @@ const daysAgo = (d: string | null) => {
   const time = d ? Date.parse(d) : NaN;
   return Number.isFinite(time) ? Math.max(0, Math.floor((Date.now() - time) / 86_400_000)) : null;
 };
-const GRADING_LABEL: Record<string, string> = { points: 'Points', pass_fail: 'Pass or fail', complete_incomplete: 'Complete or incomplete' };
 const AUDIENCE_LABEL: Record<string, string> = { one: 'One person', all_learners: 'All learners', all_tutors: 'All tutors', inactive_learners: 'Learners quiet for 14 days', tutees_of: "A tutor's learners" };
 
 function errText(e: unknown) { return e instanceof Error ? e.message : 'Something went wrong.'; }
@@ -145,7 +143,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
         </div>
         {lastLink && (
           <div className="text-sm border p-3 space-y-2">
-            <div>{lastLink.emailed ? `An invitation email was sent to ${lastLink.email}.` : `No email was sent to ${lastLink.email}. Pass this link on yourself (for example by WhatsApp). It works once and expires in one hour.`}</div>
+            <div>{lastLink.emailed ? `An invitation email was sent to ${lastLink.email}.` : `No email was sent to ${lastLink.email}. Pass this link on yourself (for example by WhatsApp). It works once and expires in 72 hours. If expired, the recipient can use Forgot password or request a new invitation.`}</div>
             <div className="flex gap-2 items-center"><code className="text-xs break-all">{lastLink.link}</code><CopyButton text={lastLink.link} /></div>
           </div>
         )}
@@ -184,7 +182,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
                 </td>
                 <td className="text-right pr-3 space-x-1 whitespace-nowrap">
                   {p.status === 'pending' && !p.waitingForCohort && <Button size="sm" className="rounded-none" onClick={() => act.mutate({ id: p.id, action: 'approve' })}>Approve</Button>}
-                  {(p.status === 'invited') && <Button size="sm" variant="outline" className="rounded-none" onClick={() => reinvite.mutate(p)}>New invitation link</Button>}
+                  {p.status === 'invited' && (isOwner || p.role === 'learner' || p.role === 'coach') && <Button size="sm" variant="outline" disabled={reinvite.isPending} className="rounded-none" onClick={() => reinvite.mutate(p)}>New invitation link</Button>}
                   {p.status === 'suspended' && !p.waitingForCohort && <Button size="sm" variant="outline" className="rounded-none" onClick={() => act.mutate({ id: p.id, action: 'reactivate' })}>Restore</Button>}
                   {p.status !== 'suspended' && p.role !== 'mrb_admin' && (
                     <Button size="sm" variant="outline" className="rounded-none" onClick={() => { if (window.confirm(`Remove ${name(p)} from the hub? They can no longer sign in. Their work is kept and you can restore them later.`)) remove.mutate(p.id); }}>Remove</Button>
@@ -442,29 +440,11 @@ function JoinLinksTab() {
 
 // ── Settings ────────────────────────────────────────────────────────────────────────────────────
 function SettingsTab() {
-  const owner=useSession().user?.role === "super_admin";
-  const qc = useQueryClient();
-  const { data, error, refetch } = useQuery({ queryKey: ['mrb-settings'], queryFn: () => apiFetch<Settings>('/mrb-admin/settings') });
-  const save = useMutation({ mutationFn: (body: object) => apiFetch<Settings>('/mrb-admin/settings', { method: 'PUT', body: JSON.stringify(body) }), onSuccess: (r) => qc.setQueryData(['mrb-settings'], r) });
-  if (error) return <p role="alert">Could not load settings. <button className="underline" onClick={()=>void refetch()}>Try again</button></p>;
-  if (!data) return <Loader2 className="h-5 w-5 animate-spin" />;
-  return (
-    <Card className="rounded-none p-4 space-y-4 max-w-2xl">
-      <div>
-        <div className="text-sm font-medium">Gradebook</div>
-        <p className="text-sm text-muted-foreground mt-1">{owner ? "Hub configuration is managed by Synops. MRB’s own portal controls formal credential decisions." : "Read-only settings. Synops controls Hub configuration; MRB controls formal review in its own portal."}</p>
-      </div>
-      <label className="text-sm flex items-center gap-2"><input type="checkbox" disabled={!owner || save.isPending} checked={data.gradebookEnabled} onChange={(e) => save.mutate({ gradebookEnabled: e.target.checked })} /> Gradebook is {data.gradebookEnabled ? 'on' : 'off'}</label>
-      <div className="space-y-1">
-        <div className="text-xs text-muted-foreground">How outcomes are recorded</div>
-        <div className="flex flex-wrap gap-2">
-          {data.gradingModes.map((m) => <Button key={m} disabled={!owner || save.isPending} size="sm" variant={data.gradingMode === m ? 'default' : 'outline'} className="rounded-none" onClick={() => save.mutate({ gradingMode: m })}>{GRADING_LABEL[m] ?? m}</Button>)}
-        </div>
-      </div>
-      {save.error && <p role="alert">{errText(save.error)}</p>}
-      <p className="text-xs text-muted-foreground">These settings do not grade any learner reflection or determine MRB credential outcomes.</p>
-    </Card>
-  );
+  return <Card className="rounded-none p-4 space-y-3 max-w-2xl">
+    <h2 className="text-base font-medium">Coaching, not grading</h2>
+    <p className="text-sm">Reflections, questions and learning activity are for professional development. The Hub never assigns a grade or awards a credential.</p>
+    <p className="text-sm">Formal assessment and credential decisions take place in the MRB portal. Synops alone maintains the Hub.</p>
+  </Card>;
 }
 
 // ── View as (platform owner only) ───────────────────────────────────────────────────────────────

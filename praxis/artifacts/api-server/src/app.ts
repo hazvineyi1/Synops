@@ -3,6 +3,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import { createMrbAuthLimiters } from "./lib/mrbAuthLimiters";
 import pinoHttp from "pino-http";
 import path from "node:path";
 import fs from "node:fs";
@@ -143,7 +144,10 @@ app.use(express.json({ limit: "25mb" })); // large enough for base64-encoded doc
 app.use(express.urlencoded({ extended: true }));
 
 // Throttle the auth + (dev) impersonation surfaces hardest, then a broad backstop over all of /api.
-app.use("/api/auth", authLimiter);
+if (hubMode() === "mrb") {
+  const limits = createMrbAuthLimiters();
+  app.use("/api/auth", limits.address, limits.login, limits.recovery, limits.other);
+} else app.use("/api/auth", authLimiter);
 app.use("/api/dev", authLimiter);
 app.use("/api", apiLimiter);
 

@@ -28,6 +28,7 @@ router.get("/consent/status", requireAuth, (req, res) => {
  * per version: re-accepting the same version just logs another event.
  */
 router.post("/consent", requireAuth, async (req, res) => {
+  if(req.impersonatorId){res.status(403).json({error:"Only the account holder can acknowledge the privacy notice."});return;}
   const userId = req.userId!;
   const version = PRIVACY_POLICY_VERSION;
 

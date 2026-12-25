@@ -36,7 +36,7 @@ export function ForgotPasswordPage() {
         {sent ? (
           <>
             <p className="text-sm text-slate-400 mb-6">
-              If that email has an account, a reset link is on its way. It expires in one hour.
+              If that email has an account, check your inbox and spam folder for a reset link. It expires in one hour. If no email arrives after a few minutes, contact your programme administrator for help.
             </p>
             <Link
               href="/sign-in"

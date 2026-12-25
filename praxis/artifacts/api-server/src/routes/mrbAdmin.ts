@@ -4,13 +4,14 @@ import {
   usersTable, partnersTable, organisationsTable, notificationsTable,
   passwordResetsTable, authSessionsTable, loginEventsTable,
 } from "@workspace/db";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
 import { hubMode } from "../lib/hub";
 import { ROLE } from "../lib/roles";
 import { hashPassword, newSessionToken, cookieOptions, sessionExpiry, clientIp, SESSION_COOKIE, sha256, passwordProblem } from "../lib/auth";
 import { logAudit } from "../lib/audit";
 import { emailEnabled, sendSetPasswordEmail, sendEmail } from "../lib/email";
+import { invitationDisposition, MRB_INVITE_HOURS, MRB_INVITE_TTL_MS } from "../lib/mrbInvitation";
 import { CHECKIN_END_WINDOW_DAYS, CHECKIN_VERSION, CHECKIN_QUESTIONS, CHECKIN_OPTIONS, checkinPhase, parseCheckin, summariseCheckins, type Answer } from "../lib/mrbLeadershipCheckin";
 
 /**
@@ -27,8 +28,6 @@ import { CHECKIN_END_WINDOW_DAYS, CHECKIN_VERSION, CHECKIN_QUESTIONS, CHECKIN_OP
 
 const router = Router();
 const MRB_HUB_SLUG = "the-mrb";
-const RESET_TTL_MS = 60 * 60 * 1000;
-const GRADING_MODES = ["points", "pass_fail", "complete_incomplete"] as const;
 
 async function rows<T = any>(q: any): Promise<T[]> {
   const r: any = await db.execute(q);
@@ -320,10 +319,10 @@ router.post("/mrb-admin/people", ...adminChain, async (req, res) => {
     email, firstName, lastName, role: role as any, status: "invited", partnerId: scope.partnerId, organisationId: scope.orgId,
   }).returning();
   const token = newSessionToken();
-  const expiresAt = new Date(Date.now() + RESET_TTL_MS);
+  const expiresAt = new Date(Date.now() + MRB_INVITE_TTL_MS);
   await db.insert(passwordResetsTable).values({ userId: created.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });
   const link = `${appBase(req)}/reset-password?token=${token}`;
-  const emailed = emailEnabled() ? (await sendSetPasswordEmail(email, firstName, link, "invite")).ok : false;
+  const emailed = emailEnabled() ? (await sendSetPasswordEmail(email, firstName, link, "invite", MRB_INVITE_HOURS)).ok : false;
   await logAudit(req, "mrb.person_add", "user", created.id, { email, role });
   // The link is returned so the admin can pass it on by WhatsApp when email is not delivered.
   res.status(201).json({ ...personOut(created), link, expiresAt, emailed });
@@ -390,12 +389,23 @@ router.delete("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
 /** Re-issue the set-password link (for someone who never received or lost it). */
 router.post("/mrb-admin/people/:id/invite-link", ...adminChain, async (req, res) => {
   const u = await inHub(req.params.id);
-  if (!u || (u.role === "mrb_programme_lead" && req.dbUser!.role !== ROLE.SUPER_ADMIN)) { res.status(404).json({ error: "Not found." }); return; }
+  const disposition = invitationDisposition(req.dbUser?.role,u);
+  if(disposition !== 200) {
+    res.status(disposition).json({error:disposition===404?"Not found.":disposition===403?"Only the Hub owner can invite administrators or programme leads.":"Only an invited account can receive a new invitation. An existing learner should use Forgot password."});return;
+  }
+  if(!u){res.status(404).json({error:"Not found."});return;}
   const token = newSessionToken();
-  const expiresAt = new Date(Date.now() + RESET_TTL_MS);
-  await db.insert(passwordResetsTable).values({ userId: u.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });
+  const expiresAt = new Date(Date.now() + MRB_INVITE_TTL_MS);
+  const issued = await db.transaction(async tx => {
+    const [current] = await tx.select().from(usersTable).where(eq(usersTable.id,u.id)).for("update");
+    if (!current || current.status !== "invited" || current.deletedAt || current.archivedAt || current.role !== u.role) return false;
+    await tx.update(passwordResetsTable).set({usedAt:new Date()}).where(and(eq(passwordResetsTable.userId,u.id),isNull(passwordResetsTable.usedAt)));
+    await tx.insert(passwordResetsTable).values({ userId: u.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });
+    return true;
+  });
+  if (!issued) { res.status(409).json({ error: "This account is no longer awaiting an invitation." }); return; }
   const link = `${appBase(req)}/reset-password?token=${token}`;
-  const emailed = emailEnabled() ? (await sendSetPasswordEmail(u.email, u.firstName ?? null, link, u.status === "invited" ? "invite" : "reset")).ok : false;
+  const emailed = emailEnabled() ? (await sendSetPasswordEmail(u.email, u.firstName ?? null, link, "invite", MRB_INVITE_HOURS)).ok : false;
   await logAudit(req, "mrb.invite_link", "user", u.id, {});
   res.json({ link, expiresAt, emailed });
 });
@@ -598,32 +608,12 @@ router.get("/mrb-admin/messages", ...adminChain, async (_req, res) => {
 // Settings: gradebook on/off and how outcomes are shown
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-async function readSettings(partnerId: string) {
-  const [s] = await rows(sql`SELECT gradebook_enabled, grading_mode, updated_at FROM hub_settings WHERE partner_id = ${partnerId}`);
-  return { gradebookEnabled: s?.gradebook_enabled ?? false, gradingMode: (s?.grading_mode ?? "complete_incomplete") as string, updatedAt: s?.updated_at ?? null };
-}
-
-router.get("/mrb-admin/settings", ...adminChain, async (_req, res) => {
-  await ensureTables();
-  const scope = await hubScope();
-  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
-  res.json({ ...(await readSettings(scope.partnerId)), gradingModes: GRADING_MODES });
+// MRB provides coaching; formal grading is exclusively in the MRB portal.
+router.get("/mrb-admin/settings", ...adminChain, async (_req,res) => {
+  res.json({gradebookEnabled:false,gradingMode:null,gradingModes:[],formalAssessment:"mrb_portal"});
 });
-
-router.put("/mrb-admin/settings", ...adminChain, async (req, res) => {
-  if (req.dbUser?.role !== ROLE.SUPER_ADMIN || req.impersonatorId) { res.status(403).json({error:"Hub configuration is managed by the Synops owner."}); return; }
-  await ensureTables();
-  const scope = await hubScope();
-  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
-  const cur = await readSettings(scope.partnerId);
-  const enabled = typeof req.body?.gradebookEnabled === "boolean" ? req.body.gradebookEnabled : cur.gradebookEnabled;
-  const mode = req.body?.gradingMode === undefined ? cur.gradingMode : String(req.body.gradingMode);
-  if (!(GRADING_MODES as readonly string[]).includes(mode)) { res.status(400).json({ error: "Choose points, pass or fail, or complete or incomplete." }); return; }
-  await db.execute(sql`INSERT INTO hub_settings (partner_id, gradebook_enabled, grading_mode, updated_by, updated_at)
-    VALUES (${scope.partnerId}, ${enabled}, ${mode}, ${req.userId!}, now())
-    ON CONFLICT (partner_id) DO UPDATE SET gradebook_enabled = ${enabled}, grading_mode = ${mode}, updated_by = ${req.userId!}, updated_at = now()`);
-  await logAudit(req, "mrb.settings_update", "hub_settings", scope.partnerId, { enabled, mode });
-  res.json({ ...(await readSettings(scope.partnerId)), gradingModes: GRADING_MODES });
+router.put("/mrb-admin/settings", ...adminChain, async (_req,res) => {
+  res.status(403).json({error:"The Hub does not grade learners. Formal assessment takes place in the MRB portal."});
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────

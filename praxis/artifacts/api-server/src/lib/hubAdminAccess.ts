@@ -1,4 +1,5 @@
 import { ROLE } from "./roles";
+import { mfaSetupRequired } from "./mfaPolicy";
 
 /**
  * The pure rule behind the MRB hub lock-down (kept free of database imports so it can be unit tested).
@@ -39,3 +40,17 @@ export function hubAdminMayCall(role: string, path: string, method = "GET"): boo
   return HUB_ADMIN_ALLOWED.has(firstSegment(path));
 }
 
+
+/** MRB owner enrollment is required before any privileged console API, not only in the UI.
+ * Keep only the owner's own security setup, session and branding/health requests accessible. */
+export function mrbOwnerMfaMayCall(user:{role:string;mfaEnabled?:boolean|null;email?:string|null},path:string,method:string):boolean {
+  if (![ROLE.SUPER_ADMIN, ROLE.MRB_ADMIN].some(r=>r===user.role) || !mfaSetupRequired(user)) return true;
+  const p = path.toLowerCase().replace(/\/$/, "");
+  const m = method.toUpperCase();
+  if (m === "GET" && ["/auth/me","/auth/mfa/factors","/brand/public","/brand/theme","/consent/status","/health","/healthz","/ready","/readyz","/notifications/unread-count"].includes(p)) return true;
+  if (m === "POST" && ["/auth/logout","/auth/change-password","/auth/force-set-password","/consent",
+    "/auth/mfa/totp/setup","/auth/mfa/totp/verify","/auth/mfa/email/setup","/auth/mfa/email/verify",
+    "/auth/mfa/sms/setup","/auth/mfa/sms/verify","/auth/mfa/recovery/setup","/auth/mfa/recovery/verify",
+    "/auth/mfa/passkey/register/options","/auth/mfa/passkey/register/verify"].includes(p)) return true;
+  return false;
+}

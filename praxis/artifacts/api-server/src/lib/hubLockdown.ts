@@ -4,7 +4,7 @@ import { usersTable, authSessionsTable } from "@workspace/db";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { SESSION_COOKIE } from "./auth";
 import { hubMode } from "./hub";
-import { hubAdminMayCall } from "./hubAdminAccess";
+import { hubAdminMayCall, mrbOwnerMfaMayCall } from "./hubAdminAccess";
 
 /**
  * MRB hub only (HUB_MODE=mrb). The platform owner (super_admin) and the MRB administrator (mrb_admin)
@@ -30,13 +30,17 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
   if (!token) { next(); return; } // signed out: the route's own auth answers
   try {
     const [row] = await db
-      .select({ role: usersTable.role })
+      .select({ role: usersTable.role, mfaEnabled: usersTable.mfaEnabled, email: usersTable.email })
       .from(authSessionsTable)
       .innerJoin(usersTable, eq(usersTable.id, authSessionsTable.userId))
       .where(and(eq(authSessionsTable.token, token), isNull(authSessionsTable.revokedAt), gt(authSessionsTable.expiresAt, new Date())))
       .limit(1);
     if (row && !hubAdminMayCall(row.role, req.path, req.method)) {
       res.status(403).json({ error: "This area is not part of the MRB hub." });
+      return;
+    }
+    if (row && !mrbOwnerMfaMayCall(row, req.path, req.method)) {
+      res.status(403).json({ error: "Set up two-factor authentication before accessing Hub administration." });
       return;
     }
     next();

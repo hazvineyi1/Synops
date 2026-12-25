@@ -112,6 +112,7 @@ export function ResetPasswordPage() {
                 className="rounded-lg border border-red-900 bg-red-950/50 px-3 py-2 text-sm text-red-300"
               >
                 {error}
+                <p className="mt-2">If your invitation or reset link is expired, select <Link href="/forgot-password" className="underline font-medium">Forgot password</Link> to request a new link. If you do not receive an email, ask your programme administrator for help.</p>
               </div>
             )}
 
