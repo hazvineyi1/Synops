@@ -17,6 +17,7 @@ export const userRoleEnum = pgEnum("user_role", [
   "funder",
   // MRB hub administrator. Added at boot in hub mode (lib/hubAutoSetup) and via migration-role-mrb-admin.sql.
   "mrb_admin",
+  "mrb_programme_lead",
 ]);
 
 export const coachPersonalityEnum = pgEnum("coach_personality", [

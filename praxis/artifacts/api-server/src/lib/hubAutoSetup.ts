@@ -17,6 +17,7 @@ export async function autoSetupHub(): Promise<void> {
     // The MRB administrator role and the "pending" sign-up status are added to the database types here,
     // so the hub needs no manual migration. ADD VALUE IF NOT EXISTS is safe to repeat on every boot.
     await db.execute(sql`ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'mrb_admin'`);
+    await db.execute(sql`ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'mrb_programme_lead'`);
     await db.execute(sql`ALTER TYPE user_status ADD VALUE IF NOT EXISTS 'pending'`);
     // Loaded lazily so ordinary Praxis boots never touch the MRB provisioning code path.
     const { provisionMrbHubTenant } = await import("../routes/platform");

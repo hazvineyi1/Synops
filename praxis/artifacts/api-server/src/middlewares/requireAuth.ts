@@ -4,6 +4,8 @@ import { usersTable, authSessionsTable } from "@workspace/db";
 import { eq, and, isNull, gt } from "drizzle-orm";
 import { SESSION_COOKIE } from "../lib/auth";
 import { FACILITATOR_ROLES, HUB_ROLES, ROLE } from "../lib/roles";
+import { programmeLeadMayCall } from "../lib/hubAdminAccess";
+import { hubMode } from "../lib/hub";
 
 // Extend request with our user
 declare global {
@@ -87,6 +89,10 @@ export const requireAuth: RequestHandler<any, any, any, any> = async (req, res, 
       return;
     }
 
+    if (user.role === ROLE.MRB_PROGRAMME_LEAD && (hubMode() !== "mrb" || user.status !== "active" || user.deletedAt || user.archivedAt || !programmeLeadMayCall(req.path, req.method))) {
+      res.status(403).json({error: "This account has access only to the assigned programme."});
+      return;
+    }
     req.userId = user.id;
     req.dbUser = user;
     req.sessionId = session.id;

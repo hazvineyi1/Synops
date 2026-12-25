@@ -22,6 +22,7 @@ export const ROLE = {
   // MRB hub only: runs the Hub for MRB (people, cohorts, messages, statistics, gradebook settings).
   // Deliberately in NO tier list below, so it never reaches other organisations or the platform console.
   MRB_ADMIN: "mrb_admin",
+  MRB_PROGRAMME_LEAD: "mrb_programme_lead",
 } as const;
 
 export type Role = (typeof ROLE)[keyof typeof ROLE];

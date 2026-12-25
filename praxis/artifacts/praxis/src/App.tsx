@@ -195,6 +195,7 @@ function HomeRedirect() {
   if (isSignedIn) {
     // MRB hub: tutors (role coach) start at their candidates, candidates at their credentials. Review
     // happens in MRB's own portal, not the hub. Admins keep the dashboard and their management tools.
+    if (isMrbHub && user?.role === 'mrb_programme_lead') return <Redirect to="/cohort-start" />;
     if (isMrbHub && user?.role === 'coach') return <Redirect to="/practice/tutoring" />;
     if (isMrbHub && isHubAdminRole(user?.role)) return <Redirect to="/mrb-admin" />;
     return <Redirect to={user?.role === 'learner' ? '/practice' : '/dashboard'} />;
@@ -233,6 +234,7 @@ function ProtectedRoute({
         if (user?.mustChangePassword) return <ForcePasswordChange />;
         // POPIA: block until the current privacy policy is accepted.
         if (user?.consentRequired) return <ConsentGate />;
+        if (isMrbHub && user?.role === "mrb_programme_lead" && path !== "/privacy/data") return <Redirect to="/cohort-start" />;
         // 2FA policy: admin roles must enrol. Leave /security reachable so they can.
         if (user?.mfaSetupRequired && path !== "/security") return <MfaGate />;
         return (
@@ -262,6 +264,7 @@ function FocusRoute({
         if (!isSignedIn) return <Redirect to={path === "/cohort-start" && isMrbHub ? "/sign-in?cohortStart=1" : "/sign-in"} />;
         if (user?.mustChangePassword) return <ForcePasswordChange />;
         if (user?.consentRequired) return <ConsentGate />;
+        if (isMrbHub && user?.role === "mrb_programme_lead" && path !== "/cohort-start") return <Redirect to="/cohort-start" />;
         return <Component params={params} />;
       }}
     </Route>

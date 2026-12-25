@@ -114,19 +114,19 @@ it("rejects responses after the deadline even if the initial phase was valid",as
 });
 it("reports assigned cohort aggregates only, rejects other lead and admin",async()=>{
   expect((await call(route+"/cohorts/B","mrb_admin")).status).toBe(403);
-  expect((await call(route+"/cohorts/B","learner","lead-A","other")).status).toBe(403);
+  expect((await call(route+"/cohorts/B","mrb_programme_lead","lead-A","other")).status).toBe(403);
   let exec=transaction([]);
-  expect((await call(route+"/cohorts/B","learner","lead-A")).status).toBe(404);
+  expect((await call(route+"/cohorts/B","mrb_programme_lead","lead-A")).status).toBe(404);
   const lookup=dialect.sqlToQuery(exec.mock.calls[0][0]);
   expect(lookup.sql).toContain("c.lead_id=");
   expect(lookup.params).toContain("lead-A");
   const past={id:"A",startedAt:"2025-01-01",endOpensAt:"2025-02-01",reportAt:"2025-02-15"};
   const future={...past,endOpensAt:"2099-01-01",reportAt:"2099-01-15"};
   exec=transaction([future]);
-  expect((await (await call(route+"/cohorts/A","learner","lead-A")).json()).summary).toBeNull();
+  expect((await (await call(route+"/cohorts/A","mrb_programme_lead","lead-A")).json()).summary).toBeNull();
   expect(exec).toHaveBeenCalledTimes(1); // No live count or answers are even queried.
   exec=transaction([past],[],Array(10).fill({before:[0,1,2,3],after:[3,3,3,4],reflection:"PRIVATE"}),[]);
-  const body=await (await call(route+"/cohorts/A","learner","lead-A")).json();
+  const body=await (await call(route+"/cohorts/A","mrb_programme_lead","lead-A")).json();
   expect(body.summary.questions[0]).toMatchObject({matched:10,beforeOften:0,afterOften:100});
   expect(JSON.stringify(body)).not.toContain("PRIVATE");
   const sql=dialect.sqlToQuery(exec.mock.calls[2][0]);
@@ -134,13 +134,13 @@ it("reports assigned cohort aggregates only, rejects other lead and admin",async
   expect(sql.params).toContain("A");
   expect(dialect.sqlToQuery(exec.mock.calls[3][0]).sql).toContain("INSERT INTO mrb_checkin_reports");
   exec=transaction([past],[{summary:body.summary}]);
-  expect((await (await call(route+"/cohorts/A","learner","lead-A")).json()).summary).toEqual(body.summary);
+  expect((await (await call(route+"/cohorts/A","mrb_programme_lead","lead-A")).json()).summary).toEqual(body.summary);
   expect(exec).toHaveBeenCalledTimes(2); // Repeated views never recompute from changing data.
 
 });
 it("only owner sets end dates; cannot configure started cohorts",async()=>{
   const body={endDate:"2099-01-01"};
-  expect((await call(route+"/cohorts/A","learner","lead-A","mrb",false,"PUT",body)).status).toBe(403);
+  expect((await call(route+"/cohorts/A","mrb_programme_lead","lead-A","mrb",false,"PUT",body)).status).toBe(403);
   expect((await call(route+"/cohorts/A","super_admin","owner","mrb",true,"PUT",body)).status).toBe(403);
   expect((await call(route+"/cohorts/A","super_admin","owner","mrb",false,"PUT",{endDate:"2026-02-30"})).status).toBe(400);
   let exec=transaction([]);

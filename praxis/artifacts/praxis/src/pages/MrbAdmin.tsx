@@ -136,7 +136,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
             <Input value={add.lastName} onChange={(e) => setAdd({ ...add, lastName: e.target.value })} />
           </label>
           <select aria-label="Account role" className="border rounded-none px-2 text-sm bg-background" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}>
-            <option value="learner">Learner</option><option value="coach">Tutor</option>{isOwner && <option value="mrb_admin">Administrator</option>}
+            <option value="learner">Learner</option><option value="coach">Tutor</option>{isOwner && <><option value="mrb_admin">Administrator</option><option value="mrb_programme_lead">Programme lead (cohort access only)</option></>}
           </select>
         </div>
         <div className="flex items-center gap-3">
@@ -154,7 +154,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
       <div className="flex flex-wrap gap-2">
         <Input aria-label="Search people" placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
         <select aria-label="Filter by role" className="border rounded-none px-2 text-sm bg-background" value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="">Everyone</option><option value="learner">Learners</option><option value="coach">Tutors</option><option value="mrb_admin">Administrators</option>
+          <option value="">Everyone</option><option value="learner">Learners</option><option value="coach">Tutors</option><option value="mrb_admin">Administrators</option>{isOwner && <option value="mrb_programme_lead">Programme leads</option>}
         </select>
         <select aria-label="Filter by status" className="border rounded-none px-2 text-sm bg-background" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Any status</option><option value="pending">Waiting for approval</option><option value="invited">Invited</option><option value="active">Active</option><option value="suspended">Suspended or removed</option>
@@ -171,7 +171,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
             {data.map((p) => (
               <tr key={p.id} className="border-t align-top">
                 <td className="p-3"><div className="font-medium">{name(p)}</div><div className="text-xs text-muted-foreground">{p.email}</div></td>
-                <td>{p.role === 'coach' ? 'Tutor' : p.role === 'mrb_admin' ? 'Administrator' : 'Learner'}</td>
+                <td>{p.role === 'coach' ? 'Tutor' : p.role === 'mrb_admin' ? 'Administrator' : p.role === 'mrb_programme_lead' ? 'Programme lead' : 'Learner'}</td>
                 <td><Badge variant={p.status === 'pending' ? 'default' : 'outline'}>{p.status === 'suspended' ? 'Suspended' : p.status === 'pending' ? 'Waiting for approval' : p.status === 'invited' ? 'Invited' : 'Active'}</Badge></td>
                 <td>{when(p.lastLoginAt)}</td>
                 <td>

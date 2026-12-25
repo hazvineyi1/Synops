@@ -23,7 +23,18 @@ export function firstSegment(path: string): string {
 }
 
 /** Pure decision, exported for tests: may a user with this role call this API path in the MRB hub? */
-export function hubAdminMayCall(role: string, path: string): boolean {
+/** Exact route/method allowlist for the restricted programme lead. */
+export function programmeLeadMayCall(path: string, method: string): boolean {
+  const p = path.toLowerCase().replace(/\/$/, "");
+  const m = method.toUpperCase();
+  if (m === "GET" && ["/auth/me","/brand/public","/brand/theme","/consent/status","/mrb-admin/cohort-start","/me/data-export","/healthz","/readyz"].includes(p)) return true;
+  if (m === "POST" && ["/auth/logout","/auth/change-password","/auth/force-set-password","/consent","/me/deletion-request"].includes(p)) return true;
+  if (m === "GET" && /^\/mrb-admin\/checkin\/cohorts\/[a-z0-9-]+$/.test(p)) return true;
+  if (m === "POST" && /^\/mrb-admin\/cohort-start\/[a-z0-9-]+$/.test(p)) return true;
+  return false;
+}
+export function hubAdminMayCall(role: string, path: string, method = "GET"): boolean {
+  if (role === ROLE.MRB_PROGRAMME_LEAD) return programmeLeadMayCall(path, method);
   if (!GUARDED_ROLES.has(role)) return true;
   return HUB_ADMIN_ALLOWED.has(firstSegment(path));
 }

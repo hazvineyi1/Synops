@@ -62,15 +62,16 @@ const startedAt = "2026-12-22T06:00:00.000Z";
 it("does not accept unauthenticated, admin-preview, wrong-tenant, or unrelated-role starts", async () => {
   expect((await call(route + "/a")).status).toBe(401);
   expect((await call(route + "/a", "mrb_admin")).status).toBe(403);
+  expect((await call(route + "/a", "learner")).status).toBe(403);
   expect((await call(route + "/a", "super_admin")).status).toBe(403);
-  expect((await call(route + "/a", "learner", "lead", "other")).status).toBe(403);
-  expect((await call(route + "/a", "learner", "lead", "mrb", true)).status).toBe(403);
+  expect((await call(route + "/a", "mrb_programme_lead", "lead", "other")).status).toBe(403);
+  expect((await call(route + "/a", "mrb_programme_lead", "lead", "mrb", true)).status).toBe(403);
   expect(stub.transaction).not.toHaveBeenCalled();
 });
 it("does not let a lead prepare a roster or start a cohort assigned to another lead", async () => {
-  expect((await call(route, "learner")).status).toBe(403);
+  expect((await call(route, "mrb_programme_lead")).status).toBe(403);
   const execute = transaction([]);
-  expect((await call(route + "/b", "learner", "lead-a")).status).toBe(404);
+  expect((await call(route + "/b", "mrb_programme_lead", "lead-a")).status).toBe(404);
   const lookup = dialect.sqlToQuery(execute.mock.calls[0][0]);
   expect(lookup.sql).toContain("AND lead_id");
   expect(lookup.params).toEqual(["b", "mrb", "lead-a"]);
@@ -79,19 +80,19 @@ it("does not let a lead prepare a roster or start a cohort assigned to another l
 it("starts one roster and not the catalogue, and a repeat makes no further change", async () => {
   const execute = transaction([{ id: "a", started_at: null }], [{ id: "fake-learner", eligible: true }],
     [{ id: "fake-learner" }], [{ started_at: startedAt }], [{ id: "a", started_at: startedAt }]);
-  const first = await call(route + "/a", "learner");
+  const first = await call(route + "/a", "mrb_programme_lead");
   expect(first.status).toBe(200);
   expect(await first.json()).toEqual({ startedAt });
   const update = dialect.sqlToQuery(execute.mock.calls[2][0]);
   expect(update.sql).toContain("AND id IN (SELECT learner_id FROM mrb_launch_members WHERE cohort_id");
   expect(update.params).toEqual(["mrb", "a"]);
-  expect(await (await call(route + "/a", "learner")).json()).toEqual({ startedAt });
+  expect(await (await call(route + "/a", "mrb_programme_lead")).json()).toEqual({ startedAt });
   expect(execute).toHaveBeenCalledTimes(5);
   expect(stub.audit).toHaveBeenCalledTimes(1);
 });
 it("does not start any learner on a stale or empty roster", async () => {
   const execute = transaction([{ id: "a", started_at: null }], [{ id: "fake", eligible: false }]);
-  expect((await call(route + "/a", "learner")).status).toBe(409);
+  expect((await call(route + "/a", "mrb_programme_lead")).status).toBe(409);
   expect(execute).toHaveBeenCalledTimes(2);
   expect(stub.audit).not.toHaveBeenCalled();
 });

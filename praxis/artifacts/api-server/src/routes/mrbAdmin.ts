@@ -262,7 +262,7 @@ router.get("/mrb-admin/people", ...adminChain, async (req, res) => {
   const role = String(req.query.role ?? "");
   const status = String(req.query.status ?? "");
   const q = String(req.query.q ?? "").trim().toLowerCase();
-  if ((role && !["learner", "coach", "mrb_admin"].includes(role)) ||
+  if ((role && !["learner", "coach", "mrb_admin", "mrb_programme_lead"].includes(role)) ||
       (status && !["pending", "invited", "active", "suspended"].includes(status))) {
     res.status(400).json({ error: "Choose a valid role and status." });
     return;
@@ -272,7 +272,7 @@ router.get("/mrb-admin/people", ...adminChain, async (req, res) => {
       (SELECT string_agg(coalesce(t.first_name || ' ' || t.last_name, t.email), ', ')
          FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = u.id) AS tutors
     FROM users u
-    WHERE u.partner_id = ${scope.partnerId} AND u.role IN ('learner','coach','mrb_admin')
+    WHERE u.partner_id = ${scope.partnerId} AND (u.role IN ('learner','coach','mrb_admin') OR (u.role = 'mrb_programme_lead' AND ${req.dbUser!.role === ROLE.SUPER_ADMIN}))
       ${role ? sql`AND u.role = ${role}` : sql.empty()}
       ${status ? sql`AND u.status = ${status}` : sql.empty()}
       AND (${q} = '' OR lower(u.email) LIKE ${"%" + q + "%"} OR lower(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')) LIKE ${"%" + q + "%"})
@@ -297,7 +297,7 @@ router.post("/mrb-admin/people", ...adminChain, async (req, res) => {
   const lastName = String(req.body?.lastName ?? "").trim() || null;
   if (!email || !email.includes("@")) { res.status(400).json({ error: "Enter a valid email address." }); return; }
   // An MRB administrator adds learners and tutors. Only the platform owner can add another administrator.
-  const allowed: string[] = req.dbUser!.role === ROLE.SUPER_ADMIN ? ["learner", "coach", "mrb_admin"] : ["learner", "coach"];
+  const allowed: string[] = req.dbUser!.role === ROLE.SUPER_ADMIN ? ["learner", "coach", "mrb_admin", "mrb_programme_lead"] : ["learner", "coach"];
   if (!allowed.includes(role)) { res.status(403).json({ error: `You may add: ${allowed.join(", ")}.` }); return; }
   const existing = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
   if (existing.length) { res.status(409).json({ error: "Someone with that email already exists." }); return; }
@@ -326,9 +326,9 @@ async function inHub(rawId: string | string[]) {
 
 router.patch("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
   const u = await inHub(req.params.id);
-  if (!u || !["learner", "coach", "mrb_admin"].includes(u.role)) { res.status(404).json({ error: "Not found." }); return; }
+  if (!u || !["learner", "coach", "mrb_admin", "mrb_programme_lead"].includes(u.role)) { res.status(404).json({ error: "Not found." }); return; }
   // An MRB administrator cannot change another administrator. Only the platform owner can.
-  if (u.role === "mrb_admin" && req.dbUser!.role !== ROLE.SUPER_ADMIN) { res.status(403).json({ error: "Forbidden" }); return; }
+  if ((u.role === "mrb_admin" || u.role === "mrb_programme_lead") && req.dbUser!.role !== ROLE.SUPER_ADMIN) { res.status(403).json({ error: "Forbidden" }); return; }
   const action = String(req.body?.action ?? "");
   if (action === "approve") {
     if (u.status !== "pending") { res.status(409).json({ error: "That person is not waiting for approval." }); return; }
@@ -352,7 +352,7 @@ router.patch("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
 /** Remove = block sign-in, end sessions and unassign from tutors. Their work is kept (candidate data custody). */
 router.delete("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
   const u = await inHub(req.params.id);
-  if (!u || !["learner", "coach"].includes(u.role)) { res.status(404).json({ error: "Not found." }); return; }
+  if (!u || !["learner", "coach", "mrb_programme_lead"].includes(u.role) || (u.role === "mrb_programme_lead" && req.dbUser!.role !== ROLE.SUPER_ADMIN)) { res.status(404).json({ error: "Not found." }); return; }
   await db.update(usersTable).set({ status: "suspended" }).where(eq(usersTable.id, u.id));
   await db.update(authSessionsTable).set({ revokedAt: new Date() }).where(eq(authSessionsTable.userId, u.id));
   await db.execute(sql`DELETE FROM tutor_assignments WHERE candidate_id = ${u.id} OR tutor_id = ${u.id}`).catch(() => {});
@@ -363,7 +363,7 @@ router.delete("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
 /** Re-issue the set-password link (for someone who never received or lost it). */
 router.post("/mrb-admin/people/:id/invite-link", ...adminChain, async (req, res) => {
   const u = await inHub(req.params.id);
-  if (!u) { res.status(404).json({ error: "Not found." }); return; }
+  if (!u || (u.role === "mrb_programme_lead" && req.dbUser!.role !== ROLE.SUPER_ADMIN)) { res.status(404).json({ error: "Not found." }); return; }
   const token = newSessionToken();
   const expiresAt = new Date(Date.now() + RESET_TTL_MS);
   await db.insert(passwordResetsTable).values({ userId: u.id, tokenHash: sha256(token), issuedBy: "admin", issuedByUserId: req.userId!, expiresAt });
@@ -658,7 +658,7 @@ router.get("/mrb-admin/cohort-start", hubOnly, requireAuth, async (req, res) => 
   const scope = await hubScope();
   if (!scope || req.impersonatorId) { res.status(403).json({ error: "Cohort start is not available to this session." }); return; }
   const owner = req.dbUser?.role === ROLE.SUPER_ADMIN;
-  if (!owner && (req.dbUser?.role !== ROLE.LEARNER || req.dbUser?.partnerId !== scope.partnerId || req.dbUser.status !== "active")) {
+  if (!owner && (req.dbUser?.role !== ROLE.MRB_PROGRAMME_LEAD || req.dbUser?.partnerId !== scope.partnerId || req.dbUser.status !== "active")) {
     res.status(403).json({ error: "Cohort start is not available to this account." }); return;
   }
   await ensureTables();
@@ -686,7 +686,7 @@ router.post("/mrb-admin/cohort-start", hubOnly, requireAuth, requireSuperAdmin, 
     const created = await db.transaction(async (tx) => {
       const [lead] = (await tx.execute<{ id: string }>(sql`
         SELECT id FROM users WHERE partner_id = ${scope.partnerId} AND email = ${leadEmail}
-          AND role = 'learner' AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL
+          AND role = 'mrb_programme_lead' AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL
           AND password_hash IS NOT NULL FOR UPDATE`)).rows;
       if (!lead) return null;
       const pending = (await tx.execute<{ id: string }>(sql`
@@ -736,7 +736,7 @@ router.delete("/mrb-admin/cohort-start/:id", hubOnly, requireAuth, requireSuperA
 
 router.post("/mrb-admin/cohort-start/:id", hubOnly, requireAuth, async (req, res) => {
   const scope = await hubScope();
-  if (!scope || req.impersonatorId || req.dbUser?.role !== ROLE.LEARNER || req.dbUser.partnerId !== scope.partnerId || req.dbUser.status !== "active") {
+  if (!scope || req.impersonatorId || req.dbUser?.role !== ROLE.MRB_PROGRAMME_LEAD || req.dbUser.partnerId !== scope.partnerId || req.dbUser.status !== "active") {
     res.status(403).json({ error: "Only the assigned cohort lead can start this cohort." }); return;
   }
   await ensureTables();
@@ -873,7 +873,7 @@ router.get("/mrb-admin/checkin/cohorts/:id", hubOnly, requireAuth, async (req, r
   res.setHeader("Cache-Control", "private, no-store");
   const scope = await hubScope();
   const owner = !req.impersonatorId && req.dbUser?.role === ROLE.SUPER_ADMIN;
-  if (!scope || (!owner && !checkinLearner(req, scope))) { res.status(403).json({ error: "Not available to this account." }); return; }
+  if (!scope || (!owner && (req.impersonatorId || req.dbUser?.role !== ROLE.MRB_PROGRAMME_LEAD || req.dbUser.partnerId !== scope.partnerId || req.dbUser.status !== "active" || req.dbUser.deletedAt || req.dbUser.archivedAt))) { res.status(403).json({ error: "Not available to this account." }); return; }
   await ensureCheckinTables();
   const payload = await db.transaction(async tx => {
     const [c] = (await tx.execute<any>(sql`

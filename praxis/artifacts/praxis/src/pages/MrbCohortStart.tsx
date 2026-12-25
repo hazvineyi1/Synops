@@ -11,7 +11,7 @@ type Cohort = { id: string; label: string; startedAt: string | null; learnerCoun
 type CohortData = { owner: boolean; cohorts: Cohort[] };
 
 export function MrbCohortStart() {
-  const { user } = useSession();
+  const { user, signOut } = useSession();
   const [label, setLabel] = useState('');
   const [leadEmail, setLeadEmail] = useState('');
   const [emails, setEmails] = useState('');
@@ -48,7 +48,7 @@ export function MrbCohortStart() {
     prepare.mutate();
   }
   return <main className="mx-auto max-w-2xl space-y-5 px-4 py-8">
-    <h1 className="text-2xl font-semibold">Cohort start</h1>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold">Cohort start</h1>{user?.role === 'mrb_programme_lead' && <Button variant="outline" onClick={() => void signOut()}>Sign out</Button>}</div>
     {owner && <Link to="/mrb-admin" className="underline">Back to Hub administration</Link>}
     {data.isLoading && <p role="status">Loading cohorts…</p>}
     {data.isError && <div><p role="alert">{data.error.message}</p><Button variant="outline" onClick={() => void data.refetch()}>Try again</Button></div>}
@@ -56,7 +56,7 @@ export function MrbCohortStart() {
     {failure && <p role="alert">{failure.message}</p>}
     {owner && <form className="space-y-3 rounded-md border p-4" onSubmit={prepareRoster}>
       <h2 className="font-semibold">Prepare a cohort</h2>
-      <p className="text-sm">Use a separate active account for the lead. Add only learners who have signed up and are waiting for approval. Preparing the roster does not open access.</p>
+      <p className="text-sm">Use a separate active Programme lead account, created through People. Add only learners who have signed up and are waiting for approval. Preparing the roster does not open access.</p>
       <label className="block">Cohort name
         <input className="block w-full rounded border p-2" value={label} onChange={e => setLabel(e.target.value)} maxLength={120} required />
       </label>
@@ -68,7 +68,12 @@ export function MrbCohortStart() {
       </label>
       <Button type="submit" disabled={busy}>Prepare cohort</Button>
     </form>}
-    {data.isSuccess && !data.data.cohorts.length && <p>{owner ? 'No cohorts are prepared yet.' : 'No cohorts have been assigned to this account.'}</p>}
+    {data.isSuccess && !data.data.cohorts.length && (owner ? <p>No cohorts are prepared yet.</p> : <section className="space-y-3 rounded-md border p-4">
+      <h2 className="font-semibold">Programme lead preview</h2>
+      <p>No cohorts have been assigned to your programme yet. Synops will prepare the roster before you can start the cohort.</p>
+      <Button disabled>Start this cohort</Button>
+      <p className="text-sm">No learner access has been opened. Hub maintenance and configuration remain with Synops.</p>
+    </section>)}
     {data.data?.cohorts.map(c => <section className="space-y-3 rounded-md border p-4" key={c.id}>
       <h2 className="font-semibold">{c.label}</h2>
       <p>{c.learnerCount} {c.learnerCount === 1 ? 'learner' : 'learners'} · {c.startedAt ? 'Started' : 'Ready to start'}</p>

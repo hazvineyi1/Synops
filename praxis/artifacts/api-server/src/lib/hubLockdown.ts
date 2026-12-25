@@ -4,7 +4,7 @@ import { usersTable, authSessionsTable } from "@workspace/db";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { SESSION_COOKIE } from "./auth";
 import { hubMode } from "./hub";
-import { HUB_ADMIN_ALLOWED, hubAdminMayCall, firstSegment } from "./hubAdminAccess";
+import { hubAdminMayCall } from "./hubAdminAccess";
 
 /**
  * MRB hub only (HUB_MODE=mrb). The platform owner (super_admin) and the MRB administrator (mrb_admin)
@@ -12,9 +12,8 @@ import { HUB_ADMIN_ALLOWED, hubAdminMayCall, firstSegment } from "./hubAdminAcce
  * organisations, no course authoring. This is enforced HERE, on the server, for every API request, so
  * hiding menu items in the web app is never the only protection.
  *
- * It is an allow-list: an admin may only call the paths below. Anything else answers 403. Learners,
- * tutors and signed-out visitors are not touched at all (the check only ever looks up the user when a
- * request is for a path outside the allow-list, so ordinary traffic pays no extra query).
+ * It is an allow-list: an admin may only call the paths below. Anything else answers 403. Non-admin learners and tutors retain all prior permissions. Signed-out requests are unchanged.
+ * Every signed-in MRB request is checked so the dedicated programme-lead role cannot use any other API segment.
  */
 
 export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
@@ -25,7 +24,7 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
     (req.method === "POST" && /^\/consent\/?$/i.test(req.path)) ||
     (req.method === "GET" && /^\/consent\/status\/?$/i.test(req.path))
   ) { next(); return; }
-  if (HUB_ADMIN_ALLOWED.has(firstSegment(req.path))) { next(); return; }
+  // Restricted programme leads must be checked even on otherwise allowed segments.
 
   const token = req.cookies?.[SESSION_COOKIE];
   if (!token) { next(); return; } // signed out: the route's own auth answers
@@ -36,7 +35,7 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
       .innerJoin(usersTable, eq(usersTable.id, authSessionsTable.userId))
       .where(and(eq(authSessionsTable.token, token), isNull(authSessionsTable.revokedAt), gt(authSessionsTable.expiresAt, new Date())))
       .limit(1);
-    if (row && !hubAdminMayCall(row.role, req.path)) {
+    if (row && !hubAdminMayCall(row.role, req.path, req.method)) {
       res.status(403).json({ error: "This area is not part of the MRB hub." });
       return;
     }
