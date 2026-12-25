@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Loader2, Sparkles, Lightbulb, HelpCircle, Check, ArrowRight } from 'lucide-react';
@@ -32,9 +32,17 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [saved, setSaved] = useState<Record<number, boolean>>({});
   const [testBusy, setTestBusy] = useState(false);
+  const [saving,setSaving]=useState<Record<number,boolean>>({});
+  const savingIds=useRef(new Set<number>());
+  const requestIds=useRef<Record<number,string>>({});
+  const [guidedPrompts,setGuidedPrompts]=useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const cn = coachName || 'Mutale';
+  const hasUnsaved=Object.entries(answers).some(([i,v])=>v.trim()&&!saved[Number(i)]);
+  const mayChange=()=>!hasUnsaved || window.confirm("You have an unsaved answer. Change the interpretation and discard that draft?");
+  const resetAnswers=()=>{setAnswers({});setSaved({});setSaving({});requestIds.current={};setGuidedPrompts(false);};
+
 
   const askInquiry = async () => {
     if (!inquiry.trim()) return;
@@ -47,15 +55,17 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
   };
 
   const findPhenomena = async () => {
+    if(!mayChange())return;
     setPhenomBusy(true); setErr(null);
     try {
       const r = await apiFetch<{ phenomena: Phenom[] }>('/practice/name/phenomena', { method: 'POST', body: JSON.stringify({ candidateCredentialId: id }) });
-      setPhenoms(r.phenomena ?? []);
+      setPhenoms(r.phenomena ?? []);setChosenPhenom(null);setLenses(null);setChosenLens(null);setQuestions(null);resetAnswers();
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the coach.'); }
     finally { setPhenomBusy(false); }
   };
 
   const pickPhenom = async (p: Phenom) => {
+    if(!mayChange())return;resetAnswers();
     setChosenPhenom(p); setLenses(null); setChosenLens(null); setQuestions(null); setLensBusy(true); setErr(null);
     try {
       const r = await apiFetch<{ lenses: Lens[] }>(`/practice/name/phenomena/${encodeURIComponent(p.id)}/lenses`);
@@ -64,25 +74,34 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
     finally { setLensBusy(false); }
   };
 
-  const pickLens = async (l: Lens) => {
-    if (!chosenPhenom) return;
-    setChosenLens(l); setQuestions(null); setTestBusy(true); setErr(null);
-    try {
-      await apiFetch('/practice/name/select', { method: 'POST', body: JSON.stringify({ candidateCredentialId: id, phenomenonId: chosenPhenom.id, lensId: l.id }) });
-      const r = await apiFetch<{ questions: string[] }>('/practice/name/interrogate', { method: 'POST', body: JSON.stringify({ candidateCredentialId: id, phenomenonId: chosenPhenom.id, lensId: l.id, coachName: cn }) });
-      setQuestions(r.questions ?? []);
-    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the coach.'); }
-    finally { setTestBusy(false); }
+  const getFitQuestions=async (ph:Phenom,l:Lens)=>{
+    setTestBusy(true);setErr(null);
+    try{
+      const r=await apiFetch<{questions:string[];source?:string}>('/practice/name/interrogate',{method:'POST',body:JSON.stringify({candidateCredentialId:id,phenomenonId:ph.id,lensId:l.id,coachName:cn})});
+      setQuestions(r.questions??[]);setGuidedPrompts(r.source==='guided_prompts');
+    }catch(e){setErr(e instanceof Error?e.message:'Could not reach the coach.');}
+    finally{setTestBusy(false);}
   };
-
-  const saveAnswer = async (i: number) => {
-    const content = (answers[i] ?? '').trim();
-    if (!content) return;
-    try {
-      await apiFetch(`/practice/me/credentials/${id}/reflections`, { method: 'POST', body: JSON.stringify({ stage: 'analysis', content }) });
-      setSaved((s) => ({ ...s, [i]: true }));
-      onSaved?.();
-    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not save.'); }
+  const pickLens = async (l: Lens) => {
+    if(!chosenPhenom||testBusy||!mayChange())return;
+    if(chosenLens?.id===l.id){if(!questions?.length)await getFitQuestions(chosenPhenom,l);return;}
+    setTestBusy(true);setErr(null);
+    try{
+      await apiFetch('/practice/name/select',{method:'POST',body:JSON.stringify({candidateCredentialId:id,phenomenonId:chosenPhenom.id,lensId:l.id})});
+      setChosenLens(l);setQuestions(null);resetAnswers();
+      await getFitQuestions(chosenPhenom,l);
+    }catch(e){setErr(e instanceof Error?e.message:'Could not save your choice. Please try again.');}
+    finally{setTestBusy(false);}
+  };
+  const saveAnswer=async(i:number)=>{
+    const content=(answers[i]??'').trim();if(!content||saved[i]||savingIds.current.has(i))return;
+    savingIds.current.add(i);setSaving(v=>({...v,[i]:true}));
+    const requestId=requestIds.current[i]??=crypto.randomUUID();
+    try{
+      await apiFetch(`/practice/me/credentials/${id}/reflections`,{method:'POST',body:JSON.stringify({stage:'analysis',content,requestId})});
+      setSaved(s=>({...s,[i]:true}));onSaved?.();
+    }catch(e){setErr(e instanceof Error?e.message:'Could not save. Your answer is still here.');}
+    finally{savingIds.current.delete(i);setSaving(v=>({...v,[i]:false}));}
   };
 
   return (
@@ -95,13 +114,14 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
         You do not need to know any theory in advance. Describe what you are trying to understand, and {cn} will help you find and test ideas that might explain it. The thinking stays yours.
       </p>
 
-      {err && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
+      {err && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
 
       {/* Step 1 — inquiry beat: practise asking, before any theory */}
       <div className="rounded-none border border-border bg-background p-3">
         <div className="flex items-center gap-1.5 text-sm font-medium"><HelpCircle className="h-3.5 w-3.5 text-primary" /> First, what would you ask?</div>
         <p className="text-xs text-muted-foreground mt-0.5">Before naming anything, what questions would you ask your team or the people involved to understand what really happened? {cn} will help you sharpen the questions, not answer them.</p>
         <textarea
+          aria-label="Questions you would ask"
           value={inquiry}
           onChange={(e) => setInquiry(e.target.value)}
           rows={2}
@@ -130,6 +150,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
               {phenoms.map((p) => (
                 <button
                   key={p.id}
+                  disabled={phenomBusy || lensBusy || testBusy || Object.values(saving).some(Boolean)}
                   onClick={() => pickPhenom(p)}
                   className={`text-left rounded-none border p-3 transition-colors ${chosenPhenom?.id === p.id ? 'border-primary bg-primary/10 ring-1 ring-primary/40' : 'border-border bg-background hover:border-primary/40'}`}
                 >
@@ -138,7 +159,8 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-muted-foreground mt-2">These are suggestions, not conclusions. Choose the one that best fits your experience. If none fits, try again.</p>
+            {phenoms.length===0?<p role="status" className="text-sm mt-2">No suitable alternatives were found. Try again, or continue with your own reflection below.</p>:<p className="text-[11px] text-muted-foreground mt-2">These are suggestions, not conclusions. Choose the one that best fits your experience.</p>}
+            <Button type="button" size="sm" variant="outline" className="mt-2" disabled={phenomBusy||lensBusy||testBusy||Object.values(saving).some(Boolean)} onClick={findPhenomena}>Try different suggestions</Button>
           </div>
         )}
       </div>
@@ -147,11 +169,13 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
       {chosenPhenom && (
         <div>
           <div className="ed-overline text-muted-foreground mb-2">Ideas that might explain "{chosenPhenom.label.toLowerCase()}"</div>
+          {!lensBusy && !lenses && <Button type="button" variant="outline" size="sm" onClick={()=>pickPhenom(chosenPhenom)}>Retry possible explanations</Button>}
           {lensBusy && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Looking for possible explanations…</div>}
           <div className="space-y-2">
             {(lenses ?? []).map((l) => (
               <button
                 key={l.id}
+                disabled={testBusy||Object.values(saving).some(Boolean)}
                 onClick={() => pickLens(l)}
                 className={`w-full text-left rounded-none border p-3 transition-colors ${chosenLens?.id === l.id ? 'border-primary bg-primary/10 ring-1 ring-primary/40' : 'border-border bg-background hover:border-primary/40'}`}
               >
@@ -172,21 +196,25 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
       {chosenLens && (
         <div>
           <div className="ed-overline text-muted-foreground mb-2">Test the fit — is this really the best explanation?</div>
+          {!testBusy&&!questions?.length&&chosenPhenom&&<Button type="button" size="sm" variant="outline" onClick={()=>getFitQuestions(chosenPhenom,chosenLens)}>Try the fit questions again</Button>}
+          {guidedPrompts&&<p role="status" className="text-xs">These are general prompts to help you test the idea yourself.</p>}
           {testBusy && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {cn} is preparing questions…</div>}
           <div className="space-y-3">
             {(questions ?? []).map((q, i) => (
               <div key={i} className="rounded-none border border-border bg-background p-3">
                 <div className="text-sm font-medium">{q}</div>
                 <textarea
+                  aria-label={`Your response to question ${i+1}`}
+                  readOnly={!!saved[i]||!!saving[i]}
                   value={answers[i] ?? ''}
-                  onChange={(e) => setAnswers((a) => ({ ...a, [i]: e.target.value }))}
+                  onChange={(e) => {delete requestIds.current[i];setAnswers((a) => ({ ...a, [i]: e.target.value }));}}
                   rows={2}
                   placeholder="Your thinking…"
                   className="mt-2 w-full rounded-none border border-input bg-background px-3 py-2 text-sm"
                 />
                 <div className="mt-1.5 flex items-center gap-2">
-                  <Button size="sm" variant="outline" disabled={!(answers[i] ?? '').trim() || saved[i]} onClick={() => saveAnswer(i)} className="gap-1.5">
-                    {saved[i] ? <Check className="h-3.5 w-3.5 text-primary" /> : null} {saved[i] ? 'Added to your analysis' : 'Add to my analysis'}
+                  <Button size="sm" variant="outline" disabled={!(answers[i] ?? '').trim() || saved[i] || saving[i]} onClick={() => saveAnswer(i)} className="gap-1.5">
+                    {saved[i] ? <Check className="h-3.5 w-3.5 text-primary" /> : null} {saved[i] ? 'Added to your analysis' : saving[i] ? 'Saving…' : 'Add to my analysis'}
                   </Button>
                 </div>
               </div>

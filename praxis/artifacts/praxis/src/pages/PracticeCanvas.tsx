@@ -699,7 +699,7 @@ function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = 
                     <p className="text-sm whitespace-pre-wrap mt-0.5">{s.content}</p>
                   </div>
                 )}
-                {p && s && <div className="px-3 py-1.5 text-[11px] text-muted-foreground bg-muted/40">The gap is your prediction error, the insight lives here.</div>}
+                {p && s && <div className="px-3 py-1.5 text-[11px] text-muted-foreground bg-muted/40">Look at the difference between what you expected and what happened. What can you learn from it?</div>}
               </li>
             );
           })}
@@ -718,11 +718,11 @@ function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = 
         <div className="space-y-2 border border-border p-3">
           <div>
             <label className="text-xs font-medium">Before it happened, I expected...</label>
-            <textarea value={expected} onChange={(e) => { queuedPair.current = null; setExpected(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="What did you think would happen?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+            <textarea aria-label="What you expected" value={expected} onChange={(e) => { queuedPair.current = null; setExpected(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="What did you think would happen?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
           <div>
             <label className="text-xs font-medium">What actually happened, what surprised me...</label>
-            <textarea value={actual} onChange={(e) => { queuedPair.current = null; setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
+            <textarea aria-label="What actually happened" value={actual} onChange={(e) => { queuedPair.current = null; setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
           {pairError && <p role="alert" className="text-sm">Could not save this on your device. Your text is still here. Try saving again before leaving this page.</p>}
           <div className="flex justify-end">
@@ -860,7 +860,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
               requestAnimationFrame(() => editorRef.current?.focus());
             }}>Use the situation I already wrote</Button>
           )}
-          <textarea ref={editorRef} readOnly={busy} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..." aria-describedby={isMrbHub ? 'mrb-reflection-draft-help' : undefined}
+          <textarea aria-label="Write your reflection" ref={editorRef} readOnly={busy} value={content} onChange={(e) => { setContent(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={3} placeholder="Write your reflection..." aria-describedby={isMrbHub ? 'mrb-reflection-draft-help' : undefined}
             className="w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           <AnonymityNote />
           {isMrbHub && <p id="mrb-reflection-draft-help" className="text-xs text-muted-foreground">Your draft stays in this browser. Select Save reflection to add it to your portfolio. If you save offline, it will sync when you reconnect.</p>}
@@ -1152,7 +1152,7 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
       </div>
       {copied && <p role="status" className="text-sm">Portfolio text copied.</p>}
       {syncBlocked && <p role="status" className="text-sm">Portfolio copy is paused until your saved reflections reach the Hub. If you are offline, reconnect to finish saving.</p>}
-      {showText && !syncBlocked && <label className="block text-sm">Portfolio text<textarea className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
+      {showText && !syncBlocked && <label className="block text-sm">Portfolio text<textarea aria-label="Portfolio text" className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
     </Card>
   );
 }

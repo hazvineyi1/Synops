@@ -1,3 +1,4 @@
+import { MUTALE_UNAVAILABLE, validatedPhenomena, validatedFitQuestions } from "../lib/practicePhenomena";
 import { Router } from "express";
 import { randomBytes } from "crypto";
 import { db } from "@workspace/db";
@@ -5,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 import { practiceCoachPersona } from "../lib/mrbCoach";
-import { PHENOMENA, EXCLUDED_FRAMEWORKS, phenomenonById, lensById, catalogueForMatcher } from "../lib/practiceLibrary";
+import { EXCLUDED_FRAMEWORKS, phenomenonById, lensById, catalogueForMatcher } from "../lib/practiceLibrary";
 import { logAudit } from "../lib/audit";
 import { FRAMEWORK_COMPETENCIES, FRAMEWORK_VERSION, LEGACY_CODE_TO_FRAMEWORK, ZIMBABWE_PROGRAMME, ZIMBABWE_NOTES } from "../lib/mrbFramework";
 import { uploadObject, storageEnabled } from "../lib/supabaseStorage";
@@ -1946,7 +1947,7 @@ router.post("/practice/name/inquiry", requireAuth, async (req, res) => {
     await saveCoachMsg(candidateCredentialId, "eve", reply, "inquiry_feedback");
     res.json({ reply });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: MUTALE_UNAVAILABLE });
   }
 });
 
@@ -1966,22 +1967,13 @@ router.post("/practice/name/phenomena", requireAuth, async (req, res) => {
     `tentatively, never as a diagnosis.\n\n` +
     `CATALOGUE:\n${catalogueForMatcher()}\n\n` +
     `Return ONLY JSON: {"picks":[{"id":"<catalogue id>","why":"<one short sentence, second person, tentative, referring to their actual situation>"}]}. ` +
-    `Order by best fit. If little matches, still return the 2 closest.`;
+    `Order by plausible fit. If fewer than two genuinely plausible alternatives fit the candidate’s account, return an empty picks array. Do not force a diagnosis.`;
   try {
     const msg = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 600, system, messages: [{ role: "user", content: `The candidate's account:\n${(ctx.context ?? "").slice(0, 5000)}` }] }, { timeout: 60000, maxRetries: 2 });
-    const raw = coachText(msg);
-    const m = raw.match(/\{[\s\S]*\}/);
-    let picks: Array<{ id: string; why?: string }> = [];
-    if (m) { try { picks = JSON.parse(m[0]).picks ?? []; } catch { picks = []; } }
-    const out = picks
-      .map((p) => { const ph = phenomenonById(String(p.id)); return ph ? { id: ph.id, label: ph.label, why: String(p.why ?? "").replace(/[—–]/g, ", ").trim() } : null; })
-      .filter(Boolean)
-      .slice(0, 4);
-    // Fallback: if the model returned nothing usable, offer the first two catalogue entries plainly.
-    const safe = out.length ? out : PHENOMENA.slice(0, 2).map((p) => ({ id: p.id, label: p.label, why: "" }));
-    res.json({ phenomena: safe });
+    const safe=validatedPhenomena(coachText(msg));
+    res.json({phenomena:safe});
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: MUTALE_UNAVAILABLE });
   }
 });
 
@@ -2034,20 +2026,14 @@ router.post("/practice/name/interrogate", requireAuth, async (req, res) => {
     `why. Refer to their actual situation in each. Never use em dashes or en dashes.`;
   try {
     const msg = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 500, system: rename(systemRaw, name), messages: [{ role: "user", content: "Help me test whether this lens really fits my experience." }] }, { timeout: 60000, maxRetries: 1 });
-    const raw = coachText(msg);
-    const m = raw.match(/\{[\s\S]*\}/);
-    let questions: string[] = [];
-    if (m) { try { questions = (JSON.parse(m[0]).questions ?? []).map((q: unknown) => String(q).replace(/[—–]/g, ", ").trim()).filter(Boolean); } catch { questions = []; } }
-    if (!questions.length) {
-      questions = [
-        `What in your own account is the strongest evidence that this is really about ${ph.label.toLowerCase()}?`,
-        `What does this lens fail to explain about what happened?`,
-        `Which other explanation might fit, and what would make you prefer it?`,
-      ];
+    const questions=validatedFitQuestions(coachText(msg));
+    if(!questions.length){
+      res.json({questions:["What in your account supports this explanation, if anything?","What does this idea fail to explain about what happened?","What other explanation might fit, and why?"],source:"guided_prompts"});
+      return;
     }
-    res.json({ questions: questions.slice(0, 3) });
+    res.json({questions,source:"mutale"});
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: MUTALE_UNAVAILABLE });
   }
 });
 
