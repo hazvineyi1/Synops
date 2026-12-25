@@ -829,7 +829,7 @@ router.get("/mrb-admin/checkin/me", hubOnly, requireAuth, async (req, res) => {
   const [state] = await rows<any>(sql`
     SELECT c.id, (c.started_at IS NOT NULL AND c.started_at < s.end_opens_at) AS started, (s.cohort_id IS NOT NULL) AS configured,
       (now() >= s.end_opens_at) AS ended,
-      (now() >= s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day') AS closed,
+      (now() >= s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '24 hours') AS closed,
       EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id = ${req.userId} AND cc.partner_id = c.partner_id) AS "hasPractice",
       EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='before' AND r.version=${CHECKIN_VERSION}) AS "beforeSaved",
       EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='after' AND r.version=${CHECKIN_VERSION}) AS "afterSaved"
@@ -855,7 +855,7 @@ router.post("/mrb-admin/checkin/me/:phase", hubOnly, requireAuth, async (req, re
     const [state] = (await tx.execute<any>(sql`
       SELECT c.id, (c.started_at IS NOT NULL AND c.started_at < s.end_opens_at) AS started, true AS configured,
         (now() >= s.end_opens_at) AS ended,
-      (now() >= s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day') AS closed,
+      (now() >= s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '24 hours') AS closed,
         EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id=${req.userId} AND cc.partner_id=c.partner_id) AS "hasPractice",
         EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='before' AND r.version=${CHECKIN_VERSION}) AS "beforeSaved",
         EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='after' AND r.version=${CHECKIN_VERSION}) AS "afterSaved"
@@ -871,7 +871,7 @@ router.post("/mrb-admin/checkin/me/:phase", hubOnly, requireAuth, async (req, re
     // Re-read the deadline after acquiring the cohort lock: no late response
     // may race with the one-time final report.
     const [window] = (await tx.execute<{open:boolean}>(sql`
-      SELECT (clock_timestamp() < end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day'
+      SELECT (clock_timestamp() < end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '24 hours'
         AND (CASE WHEN ${phase}='before' THEN clock_timestamp() < end_opens_at ELSE clock_timestamp() >= end_opens_at END)) AS open
       FROM mrb_checkin_settings WHERE cohort_id=${state.id} AND version=${CHECKIN_VERSION}`)).rows;
     if (!window?.open) return "unavailable";
@@ -894,12 +894,14 @@ router.get("/mrb-admin/checkin/cohorts/:id", hubOnly, requireAuth, async (req, r
   const payload = await db.transaction(async tx => {
     const [c] = (await tx.execute<any>(sql`
       SELECT c.id,c.started_at AS "startedAt",s.end_opens_at AS "endOpensAt",
-        s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day' AS "reportAt"
+        s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '24 hours' AS "reportAt"
       FROM mrb_launch_cohorts c LEFT JOIN mrb_checkin_settings s ON s.cohort_id=c.id AND s.version=${CHECKIN_VERSION}
       WHERE c.id=${req.params.id} AND c.partner_id=${scope.partnerId} AND (${owner} OR c.lead_id=${req.userId})
       FOR UPDATE OF c`)).rows;
     if (!c) return null;
-    const pending = {owner,endOpensAt:c.endOpensAt,reportAt:c.reportAt,summary:null};
+    const pending = {owner,
+      endOpensAt:c.endOpensAt ? new Date(c.endOpensAt).toISOString() : null,
+      reportAt:c.reportAt ? new Date(c.reportAt).toISOString() : null,summary:null};
     if (!c.endOpensAt || !c.startedAt || Date.now() < new Date(c.reportAt).valueOf()) return pending;
     // Freeze one final aggregate (even when suppressed). Never expose live counts,
     // recalculate after roster changes, or show individual rows or free text.

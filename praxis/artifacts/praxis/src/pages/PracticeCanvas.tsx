@@ -9,6 +9,7 @@ import { NameItDiscovery } from '@/pages/NameItDiscovery';
 import { CycleRing } from '@/components/editorial';
 import { useBrandTheme } from '@/context/ThemeProvider';
 import { isMrbHub } from '@/lib/hub';
+import { formatPracticeDate } from '@/lib/mrbDates';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -492,7 +493,7 @@ function BodyOfWork({ reflections, evidence }: { reflections: Reflection[]; evid
             {timeline.map((r) => (
               <li key={r.id} className="relative">
                 <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-primary/60" />
-                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stageLabel(r.stage)} · {new Date(r.created_at).toLocaleDateString()}</div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stageLabel(r.stage)} · {formatPracticeDate(r.created_at, isMrbHub)}</div>
                 <p className="text-sm whitespace-pre-wrap">{r.content}</p>
               </li>
             ))}
@@ -817,7 +818,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
           {timeline.map((r) => (
             <li key={r.id} className="relative">
               <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-primary/60" />
-              <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stageLabel(r.stage)} · {new Date(r.created_at).toLocaleDateString()}</div>
+              <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stageLabel(r.stage)} · {formatPracticeDate(r.created_at, isMrbHub)}</div>
               <p className="text-sm whitespace-pre-wrap">{r.content}</p>
             </li>
           ))}
@@ -1132,7 +1133,7 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
     const lines: string[] = [title, ''];
     if (reflections.length) {
       lines.push('Reflections');
-      for (const r of reflections) lines.push(`${stageLabel(r.stage)} (${new Date(r.created_at).toLocaleDateString()}): ${r.content}`);
+      for (const r of reflections) lines.push(`${stageLabel(r.stage)} (${formatPracticeDate(r.created_at, isMrbHub)}): ${r.content}`);
       lines.push('');
     }
     return lines.join('\n');
@@ -1278,6 +1279,14 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
   const [messages, setMessages] = useState<ChatMsg[]>([{ role: 'assistant', content: field.opener, kind: 'chat' }]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiLimited, setAiLimited] = useState(false);
+  const showAiNotice = (error: unknown) => {
+    const message = error instanceof Error ? error.message : '';
+    const reached = /reached your Mutale allowance/.test(message);
+    if (reached) setAiLimited(true);
+    setAiNotice(reached ? message : 'Mutale is temporarily unavailable. You can write and save your own reflection below.');
+  };
   const [draft, setDraft] = useState('');
   const [lastEveDraft, setLastEveDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1291,9 +1300,9 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
   const applyDraft = (text: string) => { setLastEveDraft(text); setDraft((d) => (d.trim() === '' || d === lastEveDraft ? text : d)); };
 
   const send = async (text: string) => {
-    if (!text.trim() || loading || (isMrbHub && !decided)) return;
+    if (!text.trim() || loading || (isMrbHub && (!decided || aiLimited))) return;
     const next: ChatMsg[] = [...messages, { role: 'user', content: text.trim(), kind: 'chat' }];
-    setMessages(next); setInput(''); setLoading(true);
+    setMessages(next); setInput(''); setLoading(true); if (isMrbHub) setAiNotice(null);
     try {
       const r = await apiFetch<{ reply: string }>('/practice/coach', { method: 'POST', body: JSON.stringify({ messages: next, candidateCredentialId: ccId, coachName, focusHint: `${field.label}: ${field.hint}` }) });
       setMessages((m) => [...m, { role: 'assistant', content: r.reply, kind: 'chat' }]);
@@ -1301,9 +1310,10 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
       try {
         const cap = await apiFetch<{ captures: Capture[] }>('/practice/coach/capture', { method: 'POST', body: JSON.stringify({ candidateCredentialId: ccId, messages: next, coachName, focusStage: stage }) });
         if (cap.captures?.[0]?.text) applyDraft(cap.captures[0].text);
-      } catch { /* draft is best-effort */ }
-    } catch {
-      setMessages((m) => [...m, { role: 'assistant', content: 'I could not respond just now. Try again in a moment.', kind: 'chat' }]);
+      } catch (e) { if (isMrbHub) showAiNotice(e); /* draft is best-effort */ }
+    } catch (e) {
+      if (isMrbHub) { showAiNotice(e); setMessages(messages); setInput(text); }
+      else setMessages((m) => [...m, { role: 'assistant', content: 'I could not respond just now. Try again in a moment.', kind: 'chat' }]);
     } finally { setLoading(false); }
   };
 
@@ -1329,7 +1339,7 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
 
         {isMrbHub && (
           <p className="border-b border-border px-4 py-3 text-sm text-muted-foreground">
-            Mutale is an optional AI thinking partner, not an assessor. When you use it, your message and relevant saved reflections are sent to the AI provider. Do not include patient or colleague names, identifying details or confidential information. Review and edit any AI draft before saving it. You can turn Mutale off and write your own reflection instead.
+            Mutale is an optional AI thinking partner, not an assessor. When you use it, your message and relevant saved reflections are sent to the AI provider. Do not include patient or colleague names, identifying details or confidential information. Review and edit any AI draft before saving it. Your daily and monthly allowance counts provider requests; one reply may also use a second request to draft your reflection. You can turn Mutale off and write your own reflection instead.
           </p>
         )}
 
@@ -1353,11 +1363,12 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
         </div>
 
         <div className="border-t border-border p-3 space-y-3">
+          {aiNotice && <p role="alert" className="rounded border border-border p-2 text-sm">{aiNotice}</p>}
           <div className="flex items-end gap-2">
-            <textarea aria-label={`Reply to ${coachName}`} value={input} onChange={(e) => setInput(e.target.value)} rows={2} autoFocus={!(isMrbHub && !decided)} disabled={isMrbHub && !decided} placeholder={`Answer ${coachName}...`}
+            <textarea aria-label={`Reply to ${coachName}`} value={input} onChange={(e) => setInput(e.target.value)} rows={2} autoFocus={!(isMrbHub && !decided)} disabled={isMrbHub && (!decided || aiLimited)} placeholder={`Answer ${coachName}...`}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }}
               className="flex-1 resize-none rounded-none border border-input bg-background px-3 py-2 text-sm" />
-            <Button aria-label={`Send to ${coachName}`} size="sm" disabled={!input.trim() || loading || (isMrbHub && !decided)} onClick={() => send(input)} className="rounded-none"><Send className="h-4 w-4" /></Button>
+            <Button aria-label={`Send to ${coachName}`} size="sm" disabled={!input.trim() || loading || (isMrbHub && (!decided || aiLimited))} onClick={() => send(input)} className="rounded-none"><Send className="h-4 w-4" /></Button>
           </div>
 
           <div className="border border-primary/30 bg-primary/5 p-2.5 space-y-2">

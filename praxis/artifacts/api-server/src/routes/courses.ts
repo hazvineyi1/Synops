@@ -1,3 +1,4 @@
+import { hubMode } from "../lib/hub";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { coursesTable, modulesTable, beatsTable, assignmentsTable, interactiveActivitiesTable, coursePartnerAssignmentsTable, moduleReadingsTable, discussionsTable, enrolmentsTable, beatProgressTable, caseScenariosTable } from "@workspace/db";
@@ -303,6 +304,7 @@ Return ONLY JSON, no markdown: { "alignment": [ { "objective": "<verbatim course
 // using OpenAI's image model. Stores it (Supabase if configured, else a data URL) and returns the
 // url plus AI alt text (accessibility from the start). Requires OPENAI_API_KEY on the server.
 router.post("/courses/generate-banner", requireAuth, requireRole("super_admin", "partner_admin", "org_admin", "coach", "instructional_designer"), async (req, res) => {
+  if (hubMode() === "mrb") { res.status(403).json({error: "This feature is not part of the MRB Practice Hub."}); return; }
   const apiKey = process.env["OPENAI_API_KEY"];
   if (!apiKey) {
     res.status(503).json({ error: "Banner generation is not configured. Set OPENAI_API_KEY on the server." });

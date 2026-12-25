@@ -82,7 +82,7 @@ export function PracticeTutoring() {
     <div className="max-w-4xl mx-auto space-y-4">
       <PageHeader title="Tutors" icon={UserCheck} subtitle={isMrbHub ? "Assign each candidate a tutor. Tutors coach their candidates and can see what each is working on." : "Assign each candidate a tutor. Tutors agree learning plans and coach. A candidate's tutor is never assigned as their reviewer."} />
       {data.needsMigration && <Card className="rounded-none p-4 text-sm text-muted-foreground">Tutor assignments are not set up on this database yet. Load the framework from the Leadership framework page to run the setup.</Card>}
-      {data.tutors.length === 0 && <Card className="rounded-none p-4 text-sm text-muted-foreground">No tutors yet. Add people with the coach role under Accounts and Roles first.</Card>}
+      {data.tutors.length === 0 && <Card className="rounded-none p-4 text-sm text-muted-foreground">No tutors yet. {isMrbHub ? "Add tutors through Hub administration first." : "Add people with the coach role under Accounts and Roles first."}</Card>}
       <Card className="rounded-none p-0 divide-y divide-border">
         {data.candidates.length === 0 && <div className="p-5 text-sm text-muted-foreground">No candidates have chosen credentials yet.</div>}
         {data.candidates.map((c) => (

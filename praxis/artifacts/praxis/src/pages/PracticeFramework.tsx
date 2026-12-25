@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { apiFetch } from '@/lib/api';
+import { isMrbHub } from '@/lib/hub';
 import { useSession } from '@/context/SessionContext';
 import { getActivePartnerId } from '@/lib/partnerHubData';
 import { PageHeader } from '@/components/PageHeader';
@@ -180,7 +181,7 @@ function ProgrammeCard({ p, credById, compById, competencies, primaryOf, canAdmi
           <div className="text-xs text-muted-foreground mt-1">
             {p.areas.length} practice areas · {distinct.length} distinct credentials · {mandatory.size} marked mandatory
           </div>
-          {p.notes && <p className="text-xs text-muted-foreground mt-2 max-w-3xl">{p.notes}</p>}
+          {(!isMrbHub || isSuper) && p.notes && <p className="text-xs text-muted-foreground mt-2 max-w-3xl">{p.notes}</p>}
         </div>
         {canAdmin && (
           <div className="flex gap-2">
@@ -231,7 +232,7 @@ function ProgrammeCard({ p, credById, compById, competencies, primaryOf, canAdmi
                     <div className="min-w-0 flex-1">
                       <div className="font-medium">{c?.framework_name ?? c?.title ?? 'Unknown credential'}</div>
                       <div className="text-xs text-muted-foreground">{pc ? `Primary: ${pc.num}. ${pc.title}` : ''}</div>
-                      {ac.note && <div className="text-xs text-amber-700 mt-0.5">{ac.note}</div>}
+                      {(!isMrbHub || isSuper) && ac.note && <div className="text-xs text-amber-700 mt-0.5">{ac.note}</div>}
                     </div>
                     {c && <ContentBadges c={c} />}
                     {canAdmin ? (

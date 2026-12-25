@@ -187,10 +187,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const role = user.role;
   // Young K-12 learners (K-5) get a jargon-free shell: hide the adult footer links (Notifications,
   // Security, Privacy & my data) that a child would not understand.
-  const k12FooterPersona = personaByEmail(user?.email);
+  const k12FooterPersona = isMrbHub ? undefined : personaByEmail(user?.email);
   const youngKid = !!k12FooterPersona && (k12FooterPersona.band === 'early' || k12FooterPersona.band === 'elementary');
   // Spanish-first K-12 learner (Sofía): even the role chip reads in her language.
-  const roleLabel = k12FooterPersona?.defaultLang === 'es' && role === 'learner'
+  const roleLabel = isMrbHub && role === 'coach' ? 'Tutor' : k12FooterPersona?.defaultLang === 'es' && role === 'learner'
     ? 'estudiante'
     : role.replace('_', ' ');
 
@@ -499,7 +499,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       {user.impersonating && (
         <div className="fixed inset-x-0 top-0 z-[60] bg-amber-500 text-amber-950 text-sm font-medium px-4 py-2 flex items-center justify-center gap-3 shadow-md">
           <span>
-            Viewing as <strong>{user.firstName ? `${user.firstName} ${user.lastName ?? ''}`.trim() : user.email}</strong> ({user.role.replace('_', ' ')})
+            Viewing as <strong>{user.firstName ? `${user.firstName} ${user.lastName ?? ''}`.trim() : user.email}</strong> ({isMrbHub && user.role === 'coach' ? 'Tutor' : user.role.replace('_', ' ')})
           </span>
           <button
             onClick={() => { void stopImpersonating(); }}

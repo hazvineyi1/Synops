@@ -3,6 +3,7 @@ import { usersTable, authSessionsTable, auditEventsTable } from "@workspace/db";
 import { eq, and, gte, desc } from "drizzle-orm";
 import { sendEmail, emailEnabled } from "./email";
 import { logger } from "./logger";
+import { hubMode } from "./hub";
 
 /**
  * Security alerts for partner-side sign-ins.
@@ -67,6 +68,9 @@ type AlertUser = { id: string; email?: string | null; firstName?: string | null;
 
 /** Email the super admin the moment a partner-side account signs in. */
 export async function notifyLogin(user: AlertUser, ip: string | null, userAgent: string | null): Promise<void> {
+  // MRB keeps its local login/session/audit records, but does not disclose
+  // routine identity, IP or location data to external geolocation or mail.
+  if (hubMode() === "mrb") return;
   if (!isPartnerSide(user) || !emailEnabled()) return;
   try {
     const [recipients, place] = await Promise.all([alertRecipients(), placeFromIp(ip)]);
@@ -90,6 +94,8 @@ export async function notifyLogin(user: AlertUser, ip: string | null, userAgent:
 
 /** On logout, email a summary: how long the session lasted and what was recorded during it. */
 export async function notifyLogout(user: AlertUser, sessionToken: string | null): Promise<void> {
+  // The MRB Hub's routine activity summaries must not be emailed externally.
+  if (hubMode() === "mrb") return;
   if (!isPartnerSide(user) || !emailEnabled() || !sessionToken) return;
   try {
     const [session] = await db.select().from(authSessionsTable).where(eq(authSessionsTable.token, sessionToken)).limit(1);

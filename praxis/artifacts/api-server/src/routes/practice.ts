@@ -4,7 +4,8 @@ import { randomBytes } from "crypto";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, withReservedMrbModelCall } from "@workspace/integrations-anthropic-ai";
+import { authoriseMrbAiRequest, MRB_AI_UNAVAILABLE_MESSAGE } from "../lib/aiAllowance";
 import { practiceCoachPersona } from "../lib/mrbCoach";
 import { EXCLUDED_FRAMEWORKS, phenomenonById, lensById, catalogueForMatcher } from "../lib/practiceLibrary";
 import { logAudit } from "../lib/audit";
@@ -1235,11 +1236,14 @@ router.get("/practice/framework", requireAuth, async (req, res) => {
           FROM credential_competencies ccm WHERE ccm.credential_id = pc.id), '[]'::json) AS links,
         (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.credential_id = pc.id) AS candidates
       FROM practice_credentials pc WHERE pc.partner_id = ${pid} ORDER BY pc.sort, pc.title`);
+    // Programme and placement notes are internal working material, not the academic catalogue.
+    // MRB administrators receive the same framework without these Synops-owner notes.
+    const showInternalNotes = hubMode() !== "mrb" || (req.dbUser?.role === "super_admin" && !req.impersonatorId);
     const programmes = await rows(sql`
-      SELECT pp.id, pp.code, pp.title, pp.status, pp.notes,
+      SELECT pp.id, pp.code, pp.title, pp.status, CASE WHEN ${showInternalNotes} THEN pp.notes ELSE NULL END AS notes,
         COALESCE((SELECT json_agg(json_build_object('id', pa.id, 'code', pa.code, 'title', pa.title,
           'credentials', COALESCE((SELECT json_agg(json_build_object('credential_id', pac.credential_id, 'mandatory', pac.mandatory,
-              'is_new', pac.is_new, 'note', pac.note) ORDER BY pac.sort)
+              'is_new', pac.is_new, 'note', CASE WHEN ${showInternalNotes} THEN pac.note ELSE NULL END) ORDER BY pac.sort)
             FROM practice_area_credentials pac WHERE pac.area_id = pa.id), '[]'::json)) ORDER BY pa.sort)
           FROM practice_areas pa WHERE pa.programme_id = pp.id), '[]'::json) AS areas
       FROM practice_programmes pp WHERE pp.partner_id = ${pid} ORDER BY pp.created_at`);
@@ -1492,15 +1496,16 @@ router.post("/practice/twin/synthesis", requireAuth, async (req, res) => {
     "Name 2 to 4 recurring themes in their leadership, written warmly in the second person (\"You tend to...\"), each grounded in what they actually wrote, plus one honest growth edge. " +
     "Do not praise emptily and do not invent anything not in their words. Never use em dashes or en dashes.\n\n" +
     'Return ONLY JSON: {"themes":["...","..."],"edge":"..."}';
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const msg = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 600, system, messages: [{ role: "user", content: text }] }, { timeout: 60000, maxRetries: 1 });
+    const msg = await withReservedMrbModelCall(() => anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 600, system, messages: [{ role: "user", content: text }] }, { timeout: 60000, maxRetries: 1 }));
     const raw = (msg.content as any[]).filter((b) => b.type === "text").map((b) => b.text).join("").replace(/[—–]/g, ", ");
     const m = raw.match(/\{[\s\S]*\}/);
     const parsed = m ? JSON.parse(m[0]) : null;
     if (!parsed) { res.status(502).json({ error: "Could not synthesise your signature." }); return; }
     res.json(parsed);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Synthesis unavailable" });
+    res.status(502).json({ error: hubMode() === "mrb" ? MRB_AI_UNAVAILABLE_MESSAGE : err instanceof Error ? err.message : "Synthesis unavailable" });
   }
 });
 
@@ -1688,7 +1693,9 @@ async function coachContext(uid: string, ccId?: string): Promise<{ title?: strin
       SELECT cc.justification, pc.title, pc.activity_brief FROM candidate_credentials cc
       JOIN practice_credentials pc ON pc.id = cc.credential_id WHERE cc.id = ${ccId} AND cc.candidate_id = ${uid} LIMIT 1`);
     if (!head[0]) return {};
-    const refs = await rows<{ stage: string; content: string }>(sql`SELECT stage, content FROM reflection_entries WHERE candidate_credential_id = ${ccId} ORDER BY created_at`);
+    const refs = hubMode() === "mrb"
+      ? (await rows<{ stage: string; content: string }>(sql`SELECT stage, left(content, 4000) AS content FROM reflection_entries WHERE candidate_credential_id = ${ccId} ORDER BY created_at DESC LIMIT 30`)).reverse()
+      : await rows<{ stage: string; content: string }>(sql`SELECT stage, content FROM reflection_entries WHERE candidate_credential_id = ${ccId} ORDER BY created_at`);
     // The MRB coach needs the learner's practice, not their account identity.
     // Do not retrieve or send the account first name to the AI provider for MRB.
     // Learner-authored prose is still passed as supplied, not guaranteed anonymised.
@@ -1702,7 +1709,9 @@ async function coachContext(uid: string, ccId?: string): Promise<{ title?: strin
       parts.push(`Why they chose this credential (their own prior-practice reason): ${reason}`);
     }
     if (refs.length) parts.push(`Their reflection so far, in their own words: ${refs.map((r) => `(${r.stage}) ${r.content}`).join(" | ")}`);
-    return { title: head[0].title, brief: head[0].activity_brief ?? undefined, context: parts.join("\n") };
+    const context = parts.join("\n");
+    return { title: head[0].title, brief: head[0].activity_brief ?? undefined,
+      context: hubMode() === "mrb" ? context.slice(-12000) : context };
   } catch { return {}; }
 }
 
@@ -1744,6 +1753,20 @@ const CAPTURE_STAGES = Object.keys(CAPTURE_LABELS);
  * the right field (a piece of evidence, or a Kolb/Gibbs reflection stage). It never invents facts, and it
  * skips anything already captured. Returns up to two suggestions, or an empty list when nothing is ready.
  */
+function captureLearnerSaid(messages: { role: string; content: string }[]): string {
+  const list = Array.isArray(messages) ? messages : [];
+  return (hubMode() === "mrb" ? list.slice(-16) : list)
+    .filter((m) => m && m.role !== "assistant")
+    .map((m) => String(m.content ?? "").trim())
+    .filter(Boolean)
+    .join("\n---\n")
+    .slice(0, 6000);
+}
+function captureHasEnoughText(messages: { role: string; content: string }[], focusStage?: string): boolean {
+  const focus = focusStage && CAPTURE_STAGES.includes(focusStage);
+  return captureLearnerSaid(messages).replace(/\s/g, "").length >= (focus ? 20 : 40);
+}
+
 async function coachCapture(
   messages: { role: string; content: string }[],
   existingText: string,
@@ -1753,14 +1776,9 @@ async function coachCapture(
 ): Promise<Array<{ target: "reflection" | "evidence"; stage?: string; title?: string; text: string }>> {
   const name = coachDisplayName(coachName);
   const focus = focusStage && CAPTURE_STAGES.includes(focusStage) ? focusStage : undefined;
-  const learnerSaid = (Array.isArray(messages) ? messages : [])
-    .filter((m) => m.role !== "assistant")
-    .map((m) => String(m.content ?? "").trim())
-    .filter(Boolean)
-    .join("\n---\n")
-    .slice(0, 6000);
+  const learnerSaid = captureLearnerSaid(messages);
   // A field-focused draft only needs a sentence or two; a general scan wants more before it suggests.
-  if (learnerSaid.replace(/\s/g, "").length < (focus ? 20 : 40)) return [];
+  if (!captureHasEnoughText(messages, focusStage)) return [];
   const systemRaw =
     `You help a learner build a reflective portfolio with ${name}. Your ONLY job here is to turn what the ` +
     `learner has ALREADY SAID in conversation into portfolio entries, in THEIR OWN WORDS, so they do not ` +
@@ -1806,7 +1824,7 @@ async function coachCapture(
 }
 
 export async function mutaleCoachReply(messages: { role: string; content: string }[], credentialTitle?: string, activityBrief?: string, learnerContext?: string, coachName?: string, focusHint?: string): Promise<string> {
-  const history = Array.isArray(messages) ? messages.slice(-16) : [];
+  const history = Array.isArray(messages) ? messages.slice(hubMode() === "mrb" ? -8 : -16) : [];
   const name = coachDisplayName(coachName);
   const systemRaw =
     `You are ${practiceCoachPersona(name)}\n\n${MUTALE_SPINE}\n` +
@@ -1826,7 +1844,7 @@ export async function mutaleCoachReply(messages: { role: string; content: string
     model: "claude-sonnet-4-6",
     max_tokens: 500,
     system,
-    messages: history.length ? history.map((m) => ({ role: m.role === "assistant" ? "assistant" as const : "user" as const, content: String(m.content ?? "").slice(0, 4000) }))
+    messages: history.length ? history.map((m) => ({ role: m.role === "assistant" ? "assistant" as const : "user" as const, content: String(m.content ?? "").slice(0, hubMode() === "mrb" ? 2000 : 4000) }))
       : [{ role: "user" as const, content: "I'm ready to start reflecting on my leadership experience." }],
   }, { timeout: 60000, maxRetries: 1 });
   return (msg.content as any[]).filter((b) => b.type === "text").map((b) => b.text).join("").replace(/[—–]/g, ", ").trim();
@@ -1845,8 +1863,9 @@ router.post("/practice/coach", requireAuth, async (req, res) => {
   }
   const title = ctx.title ?? req.body?.credentialTitle;
   const brief = ctx.brief ?? req.body?.activityBrief;
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const reply = await mutaleCoachReply(messages, title, brief, ctx.context, coachName, focusHint ? String(focusHint).slice(0, 400) : undefined);
+    const reply = await withReservedMrbModelCall(() => mutaleCoachReply(messages, title, brief, ctx.context, coachName, focusHint ? String(focusHint).slice(0, 400) : undefined));
     if (candidateCredentialId && ctx.title) {
       const last = Array.isArray(messages) && messages.length ? messages[messages.length - 1] : null;
       if (last && last.role !== "assistant" && last.content) await saveCoachMsg(candidateCredentialId, "learner", String(last.content), "chat");
@@ -1854,7 +1873,7 @@ router.post("/practice/coach", requireAuth, async (req, res) => {
     }
     res.json({ reply });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: hubMode() === "mrb" ? MRB_AI_UNAVAILABLE_MESSAGE : err instanceof Error ? err.message : "Coach unavailable" });
   }
 });
 
@@ -1877,12 +1896,13 @@ router.post("/practice/coach/observe", requireAuth, async (req, res) => {
   if (!candidateCredentialId || !text || !String(text).trim()) { res.status(400).json({ error: "candidateCredentialId and text are required" }); return; }
   const ctx = await coachContext(uid, candidateCredentialId);
   if (!ctx.title) { res.status(404).json({ error: "Not found" }); return; }
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const { reply, offerAnalysis } = await coachObserve(String(text), ctx.context, coachName);
+    const { reply, offerAnalysis } = await withReservedMrbModelCall(() => coachObserve(String(text), ctx.context, coachName));
     await saveCoachMsg(candidateCredentialId, "eve", reply, "observation");
     res.json({ reply, offerAnalysis });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: hubMode() === "mrb" ? MRB_AI_UNAVAILABLE_MESSAGE : err instanceof Error ? err.message : "Coach unavailable" });
   }
 });
 
@@ -1892,12 +1912,13 @@ router.post("/practice/coach/analysis", requireAuth, async (req, res) => {
   const { candidateCredentialId, coachName } = req.body ?? {};
   const ctx = await coachContext(uid, candidateCredentialId);
   if (!ctx.title) { res.status(404).json({ error: "Not found" }); return; }
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const reply = await coachAnalysis(ctx.context, coachName);
+    const reply = await withReservedMrbModelCall(() => coachAnalysis(ctx.context, coachName));
     await saveCoachMsg(candidateCredentialId, "eve", reply, "analysis");
     res.json({ reply });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: hubMode() === "mrb" ? MRB_AI_UNAVAILABLE_MESSAGE : err instanceof Error ? err.message : "Coach unavailable" });
   }
 });
 
@@ -1919,11 +1940,16 @@ router.post("/practice/coach/capture", requireAuth, async (req, res) => {
       ...ev.map((e) => `[evidence] ${[e.title, e.body].filter(Boolean).join(" ")}`),
     ].join("\n").slice(0, 4000);
   } catch { /* fields may be empty */ }
+  // A short draft scan is local-only and must not consume a provider request.
+  if (hubMode() === "mrb" && !captureHasEnoughText(messages, focusStage ? String(focusStage) : undefined)) {
+    res.json({ captures: [] }); return;
+  }
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const captures = await coachCapture(messages, existing, ctx.context, coachName, focusStage ? String(focusStage) : undefined);
+    const captures = await withReservedMrbModelCall(() => coachCapture(messages, existing, ctx.context, coachName, focusStage ? String(focusStage) : undefined));
     res.json({ captures: captures.map((c) => ({ ...c, label: c.target === "evidence" ? "Evidence" : (CAPTURE_LABELS[c.stage!] ?? "Reflection") })) });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Coach unavailable" });
+    res.status(502).json({ error: hubMode() === "mrb" ? MRB_AI_UNAVAILABLE_MESSAGE : err instanceof Error ? err.message : "Coach unavailable" });
   }
 });
 
@@ -1951,8 +1977,9 @@ router.post("/practice/name/inquiry", requireAuth, async (req, res) => {
     (ctx.context ? `What you know about this person and their experience:\n${ctx.context}\n\n` : "") +
     `Asking good questions of other people is a core leadership skill, distinct from answering questions about oneself. The candidate has drafted the questions they would ASK their team or stakeholders to understand what happened. Your job is to coach the QUALITY of their questions. You must NOT answer the questions and must NOT tell them what the answers might be.\n` +
     `In under 130 words, warmly and specifically: note which of their questions are genuinely open versus leading or loaded; which get at causes rather than symptoms; and offer ONE sharper question they could ask instead, as a suggestion for them to consider. Refer to their actual questions. Never use em dashes or en dashes.`;
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const msg = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 320, system: rename(systemRaw, name), messages: [{ role: "user", content: `The questions I would ask:\n${qtext.slice(0, 3000)}` }] }, { timeout: 45000, maxRetries: 1 });
+    const msg = await withReservedMrbModelCall(() => anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 320, system: rename(systemRaw, name), messages: [{ role: "user", content: `The questions I would ask:\n${qtext.slice(0, 3000)}` }] }, { timeout: 45000, maxRetries: 1 }));
     const reply = coachText(msg);
     await saveCoachMsg(candidateCredentialId, "learner", qtext, "inquiry");
     await saveCoachMsg(candidateCredentialId, "eve", reply, "inquiry_feedback");
@@ -1979,8 +2006,9 @@ router.post("/practice/name/phenomena", requireAuth, async (req, res) => {
     `CATALOGUE:\n${catalogueForMatcher()}\n\n` +
     `Return ONLY JSON: {"picks":[{"id":"<catalogue id>","why":"<one short sentence, second person, tentative, referring to their actual situation>"}]}. ` +
     `Order by plausible fit. If fewer than two genuinely plausible alternatives fit the candidate’s account, return an empty picks array. Do not force a diagnosis.`;
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const msg = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 600, system, messages: [{ role: "user", content: `The candidate's account:\n${(ctx.context ?? "").slice(0, 5000)}` }] }, { timeout: 60000, maxRetries: 2 });
+    const msg = await withReservedMrbModelCall(() => anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 600, system, messages: [{ role: "user", content: `The candidate's account:\n${(ctx.context ?? "").slice(0, 5000)}` }] }, { timeout: 60000, maxRetries: 2 }));
     const safe=validatedPhenomena(coachText(msg));
     res.json({phenomena:safe});
   } catch (err) {
@@ -2035,8 +2063,9 @@ router.post("/practice/name/interrogate", requireAuth, async (req, res) => {
     `(1) asks what evidence in THEIR account supports this explanation; (2) asks what this lens does not ` +
     `explain about what happened, drawing on its known edge; (3) asks which other explanation might fit and ` +
     `why. Refer to their actual situation in each. Never use em dashes or en dashes.`;
+  if (!(await authoriseMrbAiRequest(req, res))) return;
   try {
-    const msg = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 500, system: rename(systemRaw, name), messages: [{ role: "user", content: "Help me test whether this lens really fits my experience." }] }, { timeout: 60000, maxRetries: 1 });
+    const msg = await withReservedMrbModelCall(() => anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 500, system: rename(systemRaw, name), messages: [{ role: "user", content: "Help me test whether this lens really fits my experience." }] }, { timeout: 60000, maxRetries: 1 }));
     const questions=validatedFitQuestions(coachText(msg));
     if(!questions.length){
       res.json({questions:["What in your account supports this explanation, if anything?","What does this idea fail to explain about what happened?","What other explanation might fit, and why?"],source:"guided_prompts"});

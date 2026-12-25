@@ -1,3 +1,4 @@
+import { hubMode } from "../lib/hub";
 import { Router } from "express";
 import { randomBytes } from "crypto";
 import { db } from "@workspace/db";
@@ -35,6 +36,7 @@ const requireAuthorImg = requireRole("coach", "org_admin", "partner_admin", "sup
 // game from its title + a short description, using OpenAI's image model. Stores it (Supabase if
 // configured, else a data URL) and returns the url. Requires OPENAI_API_KEY on the server.
 router.post("/activities/generate-image", requireAuth, requireAuthorImg, async (req, res) => {
+  if (hubMode() === "mrb") { res.status(403).json({error: "This feature is not part of the MRB Practice Hub."}); return; }
   const apiKey = process.env["OPENAI_API_KEY"];
   if (!apiKey) { res.status(503).json({ error: "Image generation is not configured. Set OPENAI_API_KEY on the server." }); return; }
   const title = String(req.body?.title ?? "").trim();

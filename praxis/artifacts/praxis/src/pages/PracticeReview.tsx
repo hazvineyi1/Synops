@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useGetMe } from '@workspace/api-client-react';
 import { apiFetch } from '@/lib/api';
+import { isMrbHub } from '@/lib/hub';
+import { formatPracticeDate } from '@/lib/mrbDates';
 import { PageHeader } from '@/components/PageHeader';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -82,7 +84,7 @@ export function PracticeReview() {
                 <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
                   <span className="inline-flex items-center gap-1"><MessageSquareQuote className="h-3 w-3" />{q.reflection_count}</span>
                   <span className="inline-flex items-center gap-1"><FileText className="h-3 w-3" />{q.evidence_count}</span>
-                  <span>{new Date(q.submitted_at).toLocaleDateString()}</span>
+                  <span>{formatPracticeDate(q.submitted_at, isMrbHub)}</span>
                 </div>
               </button>
             ))}
@@ -374,7 +376,7 @@ function PortfolioReview({ id, onDone, mode = 'primary', certItemId, isSuper }: 
             {gibbsReflections.map((r, i) => (
               <li key={i} className="relative">
                 <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-primary/60" />
-                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stageLabel(r.stage)} · {new Date(r.created_at).toLocaleDateString()}</div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stageLabel(r.stage)} · {formatPracticeDate(r.created_at, isMrbHub)}</div>
                 <p className="text-sm whitespace-pre-wrap">{r.content}</p>
               </li>
             ))}

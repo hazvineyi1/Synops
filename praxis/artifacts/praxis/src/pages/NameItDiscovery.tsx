@@ -117,7 +117,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
 
       {isMrbHub && (
         <p className="text-sm text-muted-foreground">
-          Optional AI help: asking Mutale to sharpen questions, suggest explanations or test a lens sends relevant saved reflections and your request to the AI provider. Do not include names, identifying details or confidential information. You can skip AI suggestions and write your own analysis below.
+          Optional AI help: asking Mutale to sharpen questions, suggest explanations or test a lens sends relevant saved reflections and your request to the AI provider. Do not include names, identifying details or confidential information. Mutale uses a daily and monthly allowance for AI requests. You can skip AI suggestions and write your own analysis below.
         </p>
       )}
 

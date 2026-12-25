@@ -1,9 +1,10 @@
-import React, { useState, type FormEvent } from "react";
+import React, { useId, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useSession } from "@/context/SessionContext";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { isMrbHub } from "@/lib/hub";
+import { formatMrbDate } from "@/lib/mrbDates";
 
 type LearnerCheckin = {
   phase: "before" | "after" | null;
@@ -81,6 +82,7 @@ type CohortCheckinData={owner:boolean;endOpensAt:string|null;reportAt:string|nul
 export function MrbCohortCheckin({id,started}:{id:string;started:boolean}) {
   const {user}=useSession();
   const [endDate,setEndDate]=useState("");
+  const selectedDateId=useId();
   const [notice,setNotice]=useState("");
   const route="/mrb-admin/checkin/cohorts/"+encodeURIComponent(id);
   const data=useQuery({queryKey:["mrb-cohort-checkin",user?.id,id],queryFn:()=>apiFetch<CohortCheckinData>(route),retry:false});
@@ -95,18 +97,19 @@ export function MrbCohortCheckin({id,started}:{id:string;started:boolean}) {
   if(!owner&&!endOpensAt)return null;
   return <div className="border-t pt-3 space-y-2 text-sm">
     <h3 className="font-semibold">Leadership check-ins</h3>
-    {endOpensAt && <p>End check-in opens on {endOpensAt.slice(0,10)} (UTC) and is available for 14 days.</p>}
+    {endOpensAt && <p>End check-in opens on {formatMrbDate(endOpensAt, true)} (UTC) and is available for 14 days.</p>}
     {owner&&!started&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(endDate)save.mutate()}}>
       <p>Optional evaluation. Set the end date before starting this cohort. Learners can skip without losing access.</p>
       <label className="block">End check-in opens on (UTC)
-        <input type="date" className="block rounded border p-2 bg-background" required value={endDate} min={new Date(Date.now()+86400000).toISOString().slice(0,10)} onChange={e=>setEndDate(e.target.value)}/>
+        <input type="date" lang="en-GB" aria-describedby={selectedDateId} className="block rounded border p-2 bg-background" required value={endDate} min={new Date(Date.now()+86400000).toISOString().slice(0,10)} onChange={e=>setEndDate(e.target.value)}/>
       </label>
+      <p id={selectedDateId} className="text-sm text-muted-foreground">{endDate ? `Selected: ${formatMrbDate(endDate, true)} (UTC)` : "Choose the date in the calendar."}</p>
       <Button type="submit" variant="outline" disabled={save.isPending||!endDate}>Save check-in date</Button>
       {save.error&&<p role="alert">{save.error.message}</p>}
       {notice&&<p role="status">{notice}</p>}
     </form>}
     {started&&!endOpensAt&&<p>Check-ins were not enabled for this cohort.</p>}
-    {started&&reportAt&&!summary&&<p>Combined results will only be available after {reportAt.slice(0,10)} (UTC), if enough learners complete both check-ins.</p>}
+    {started&&reportAt&&!summary&&<p>Combined results will only be available after {formatMrbDate(reportAt, true)} (UTC), if enough learners complete both check-ins.</p>}
     {summary?.suppressed&&<p>Not enough paired responses to report safely (minimum 10).</p>}
     {summary&&!summary.suppressed&&<div className="space-y-2">
       <p>Self-reported behaviour, not evidence of causation or a credential grade. Comparison uses only learners who answered both, excluding “No opportunity”. Percentages are rounded.</p>

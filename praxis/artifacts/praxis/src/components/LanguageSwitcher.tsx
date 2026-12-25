@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useSession } from '@/context/SessionContext';
 import { isK12DemoEmail } from '@/lib/k12Personas';
+import { isMrbHub } from '@/lib/hub';
 
 // Every language the platform supports (default dropdown for staff / non-K-12 users). English first = default.
 const ALL_LANGUAGES = [
@@ -33,6 +34,8 @@ interface Props {
 export function LanguageSwitcher({ variant = 'icon' }: Props) {
   const { i18n } = useTranslation();
   const { user } = useSession();
+  // The current MRB programme is offered in English; do not offer other tenants' translations.
+  if (isMrbHub) return null;
   const LANGUAGES = isK12DemoEmail(user?.email) ? US_LANGUAGES : ALL_LANGUAGES;
   const current = LANGUAGES.find(l => l.code === i18n.language) ?? LANGUAGES[0];
 

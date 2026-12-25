@@ -7,6 +7,7 @@ import zu from './locales/zu.json';
 import xh from './locales/xh.json';
 import af from './locales/af.json';
 import es from './locales/es.json';
+import { isMrbHub } from '@/lib/hub';
 
 i18n
   .use(LanguageDetector)
@@ -20,10 +21,11 @@ i18n
       es: { translation: es },
     },
     fallbackLng: 'en',
-    supportedLngs: ['en', 'zu', 'xh', 'af', 'es'],
+    ...(isMrbHub ? { lng: 'en' } : {}),
+    supportedLngs: isMrbHub ? ['en'] : ['en', 'zu', 'xh', 'af', 'es'],
     detection: {
       order: ['localStorage', 'navigator'],
-      caches: ['localStorage'],
+      caches: isMrbHub ? [] : ['localStorage'],
       lookupLocalStorage: 'praxis_language',
     },
     interpolation: {

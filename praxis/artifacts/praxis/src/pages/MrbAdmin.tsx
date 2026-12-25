@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
+import { formatMrbDate } from '@/lib/mrbDates';
 import { useSession } from '@/context/SessionContext';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,7 @@ type JoinLink = { code: string; role: string; label: string | null; requiresAppr
 type Msg = { id: string; kind: string; audience: string; subject: string; body: string; link: string | null; recipients: number; emailed: number; createdAt: string; sender: string };
 
 const name = (p: { firstName: string | null; lastName: string | null; email: string }) => [p.firstName, p.lastName].filter(Boolean).join(' ') || p.email;
-const when = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never');
+const when = (d: string | null) => (d ? formatMrbDate(d) : 'Never');
 const daysAgo = (d: string | null) => {
   const time = d ? Date.parse(d) : NaN;
   return Number.isFinite(time) ? Math.max(0, Math.floor((Date.now() - time) / 86_400_000)) : null;

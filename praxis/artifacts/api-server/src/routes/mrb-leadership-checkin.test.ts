@@ -151,3 +151,14 @@ it("only owner sets end dates; cannot configure started cohorts",async()=>{
   const lookup=dialect.sqlToQuery(exec.mock.calls[0][0]);
   expect(lookup.sql).toContain("started_at IS NULL");
 });
+
+it("returns the requested UTC programme day even when PostgreSQL sends a previous-day offset", async () => {
+  const exec=transaction([{id:"A",startedAt:null,endOpensAt:"2099-06-29T17:00:00-07:00",reportAt:"2099-07-13T17:00:00-07:00"}]);
+  const response=await call(route+"/cohorts/A","super_admin","owner");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    owner:true,endOpensAt:"2099-06-30T00:00:00.000Z",
+    reportAt:"2099-07-14T00:00:00.000Z",summary:null
+  });
+  expect(dialect.sqlToQuery(exec.mock.calls[0][0]).sql).toContain("interval '24 hours'");
+});

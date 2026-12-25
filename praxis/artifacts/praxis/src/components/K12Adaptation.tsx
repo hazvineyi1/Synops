@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import i18n from "@/i18n";
 import { useSession } from "@/context/SessionContext";
 import { personaByEmail, BAND_THEME } from "@/lib/k12Personas";
+import { isMrbHub } from "@/lib/hub";
 
 /**
  * Applies each K-12 demo persona's whole-app presentation while they're signed in, so a K-2 learner
@@ -36,7 +37,7 @@ const BANDS = ["k12-band-early", "k12-band-elementary", "k12-band-middle", "k12-
 
 export function K12Adaptation() {
   const { user } = useSession();
-  const persona = personaByEmail(user?.email);
+  const persona = isMrbHub ? undefined : personaByEmail(user?.email);
 
   useEffect(() => {
     ensureCss();

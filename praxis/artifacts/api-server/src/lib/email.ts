@@ -13,8 +13,8 @@
 
 import { hubMode } from "./hub";
 
-/** Product name used in emails: "Hub" on the MRB deployment, "Praxis" everywhere else. */
-const productName = () => (hubMode() === "mrb" ? "Hub" : "Praxis");
+/** Product name used in email on the focused MRB deployment; other tenants are unchanged. */
+const productName = () => (hubMode() === "mrb" ? "MRB Practice Hub" : "Praxis");
 
 export function emailEnabled(): boolean {
   return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
@@ -47,7 +47,7 @@ const esc = (s: string) => s.replace(/[<>&]/g, (c) => (c === "<" ? "&lt;" : c ==
 export async function sendSetPasswordEmail(to: string, name: string | null, link: string, mode: "invite" | "reset", expiresHours = 1): Promise<{ ok: boolean; error?: string }> {
   const who = name ? esc(name) : "there";
   const product = productName();
-  const heading = mode === "invite" ? `You've been given access to ${product}` : `Reset your ${product} password`;
+  const heading = mode === "invite" ? (hubMode() === "mrb" ? "You're invited to the MRB Practice Hub" : `You've been given access to ${product}`) : `Reset your ${product} password`;
   const expiry = expiresHours === 1 ? "1 hour" : `${expiresHours} hours`;
   const recovery = mode === "invite" ? "If the link is expired, go to the sign-in page and select Forgot password, or ask your programme administrator for a new invitation." : "If the link is expired, return to sign-in and select Forgot password.";
   const lead = mode === "invite"

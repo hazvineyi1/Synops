@@ -1,6 +1,8 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { logger } from "./logger";
+import { hubMode } from "./hub";
+import { MRB_AI_USAGE_DDL } from "./aiAllowance";
 
 /**
  * Add the DB-level integrity constraints the app-level check-then-insert logic can't guarantee under
@@ -232,6 +234,8 @@ export async function ensureIntegrityConstraints(): Promise<void> {
           ON funded_seat_assignments (agreement_id, learner_id)`,
     ]],
   ];
+
+  if (hubMode() === "mrb") steps.push(["mrb_ai_usage", [MRB_AI_USAGE_DDL]]);
 
   for (const [table, stmts] of steps) {
     try {

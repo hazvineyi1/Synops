@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 /**
  * Anthropic client, lazily constructed.
@@ -51,8 +52,31 @@ function getClient(): Anthropic {
  * unchanged, while construction — and any "not configured" error — is deferred until
  * the moment an AI feature is actually used.
  */
+// MRB only: an outgoing model call must be scoped to exactly one successfully
+// reserved user allowance. All other product routes keep the original proxy.
+const mrbPermit = new AsyncLocalStorage<{ used: boolean }>();
+const isMrbService = () => (process.env.HUB_MODE ?? "").trim().toLowerCase() === "mrb";
+export function withReservedMrbModelCall<T>(invoke: () => T): T {
+  if (!isMrbService()) return invoke();
+  return mrbPermit.run({ used: false }, invoke);
+}
+
 export const anthropic = new Proxy({} as Anthropic, {
   get(_target, prop, receiver) {
+    if (isMrbService()) {
+      const permit = mrbPermit.getStore();
+      if (!permit || prop !== "messages") throw new Error("Mutale is unavailable for this request. You can continue writing manually.");
+      // The allow-listed MRB adapter only supports one non-streaming create per
+      // reservation. Disable SDK retries so attempts cannot silently multiply.
+      return {
+        create: (body: unknown, options?: Record<string, unknown>) => {
+          if (permit.used || mrbPermit.getStore() !== permit) throw new Error("Mutale is unavailable for this request. You can continue writing manually.");
+          permit.used = true;
+          const messages = getClient().messages;
+          return (messages.create as (...a: any[]) => any).call(messages, body, { ...options, maxRetries: 0 });
+        },
+      };
+    }
     return Reflect.get(getClient() as object, prop, receiver);
   },
 });
