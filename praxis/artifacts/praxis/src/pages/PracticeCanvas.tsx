@@ -1318,7 +1318,7 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" onClick={onClose}>
-      <div className="w-full max-w-lg bg-background border border-border shadow-xl flex flex-col max-h-[85vh]" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-lg bg-background border border-border shadow-xl flex flex-col max-h-[85vh] overflow-y-auto overscroll-contain" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 border-b border-border p-4">
           <div className="min-w-0">
             <div className="ed-overline text-primary">{coachName} · {field.label}</div>
