@@ -11,6 +11,7 @@ import { ROLE } from "../lib/roles";
 import { hashPassword, newSessionToken, cookieOptions, sessionExpiry, clientIp, SESSION_COOKIE, sha256 } from "../lib/auth";
 import { logAudit } from "../lib/audit";
 import { emailEnabled, sendSetPasswordEmail, sendEmail } from "../lib/email";
+import { CHECKIN_END_WINDOW_DAYS, CHECKIN_VERSION, CHECKIN_QUESTIONS, CHECKIN_OPTIONS, checkinPhase, parseCheckin, summariseCheckins, type Answer } from "../lib/mrbLeadershipCheckin";
 
 /**
  * MRB hub administration. Mounted always, but answers 404 unless HUB_MODE=mrb. Everything here is
@@ -773,6 +774,162 @@ router.post("/mrb-admin/cohort-start/:id", hubOnly, requireAuth, async (req, res
     req.log?.error({ err }, "MRB cohort start failed");
     res.status(503).json({ error: "We couldn't confirm the cohort start. Refresh to check its status." });
   }
+});
+
+// Optional programme evaluation: independent of the cohort start action and all credentials.
+// Enable separately, with the owner choosing the end check-in date before opening the roster.
+let checkinDdl: Promise<void> | null = null;
+async function ensureCheckinTables() {
+  await ensureTables();
+  checkinDdl ??= (async () => {
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS mrb_checkin_settings (
+      cohort_id text PRIMARY KEY REFERENCES mrb_launch_cohorts(id) ON DELETE CASCADE,
+      end_opens_at timestamptz NOT NULL,
+      version integer NOT NULL DEFAULT 1)`);
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS mrb_checkin_responses (
+      cohort_id text NOT NULL REFERENCES mrb_launch_cohorts(id) ON DELETE CASCADE,
+      learner_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      phase text NOT NULL CHECK (phase IN ('before','after')),
+      version integer NOT NULL,
+      answers jsonb NOT NULL,
+      reflection text CHECK (char_length(reflection) <= 500),
+      saved_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (cohort_id, learner_id, phase, version))`);
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS mrb_checkin_reports (
+      cohort_id text NOT NULL REFERENCES mrb_launch_cohorts(id) ON DELETE CASCADE,
+      version integer NOT NULL, summary jsonb NOT NULL, PRIMARY KEY (cohort_id,version))`);
+  })().catch(e => { checkinDdl = null; throw e; });
+  return checkinDdl;
+}
+const checkinLearner = (req: Request, scope: { partnerId: string }) =>
+  !req.impersonatorId && req.dbUser?.role === ROLE.LEARNER && req.dbUser.partnerId === scope.partnerId &&
+  req.dbUser.status === "active" && !req.dbUser.deletedAt && !req.dbUser.archivedAt;
+
+router.get("/mrb-admin/checkin/me", hubOnly, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const scope = await hubScope();
+  if (!scope || !checkinLearner(req, scope)) { res.status(403).json({ error: "Not available to this account." }); return; }
+  await ensureCheckinTables();
+  const [state] = await rows<any>(sql`
+    SELECT c.id, (c.started_at IS NOT NULL AND c.started_at < s.end_opens_at) AS started, (s.cohort_id IS NOT NULL) AS configured,
+      (now() >= s.end_opens_at) AS ended,
+      (now() >= s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day') AS closed,
+      EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id = ${req.userId} AND cc.partner_id = c.partner_id) AS "hasPractice",
+      EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='before' AND r.version=${CHECKIN_VERSION}) AS "beforeSaved",
+      EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='after' AND r.version=${CHECKIN_VERSION}) AS "afterSaved"
+    FROM mrb_launch_members m JOIN mrb_launch_cohorts c ON c.id=m.cohort_id
+    LEFT JOIN mrb_checkin_settings s ON s.cohort_id=c.id AND s.version=${CHECKIN_VERSION}
+    WHERE m.learner_id=${req.userId} AND c.partner_id=${scope.partnerId}`);
+  if (!state || !state.configured || !state.started) { res.json({ phase: null }); return; }
+  res.json({ phase: checkinPhase(state), beforeSaved: state.beforeSaved, afterSaved: state.afterSaved, closed:state.closed,
+    questions: CHECKIN_QUESTIONS, options: CHECKIN_OPTIONS });
+});
+
+router.post("/mrb-admin/checkin/me/:phase", hubOnly, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const scope = await hubScope();
+  if (!scope || !checkinLearner(req, scope)) { res.status(403).json({ error: "Not available to this account." }); return; }
+  const phase = req.params.phase;
+  if (phase !== "before" && phase !== "after") { res.status(400).json({ error: "Invalid check-in." }); return; }
+  const input = parseCheckin(req.body, phase);
+  if (!input) { res.status(400).json({ error: "Choose one answer to each question. Your optional reflection must be 500 characters or less." }); return; }
+  await ensureCheckinTables();
+  const result = await db.transaction(async tx => {
+    // Membership is derived from the logged-in user, never passed by the client.
+    const [state] = (await tx.execute<any>(sql`
+      SELECT c.id, (c.started_at IS NOT NULL AND c.started_at < s.end_opens_at) AS started, true AS configured,
+        (now() >= s.end_opens_at) AS ended,
+      (now() >= s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day') AS closed,
+        EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id=${req.userId} AND cc.partner_id=c.partner_id) AS "hasPractice",
+        EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='before' AND r.version=${CHECKIN_VERSION}) AS "beforeSaved",
+        EXISTS (SELECT 1 FROM mrb_checkin_responses r WHERE r.cohort_id=c.id AND r.learner_id=${req.userId} AND r.phase='after' AND r.version=${CHECKIN_VERSION}) AS "afterSaved"
+      FROM mrb_launch_members m JOIN mrb_launch_cohorts c ON c.id=m.cohort_id
+      JOIN mrb_checkin_settings s ON s.cohort_id=c.id AND s.version=${CHECKIN_VERSION}
+      JOIN users u ON u.id=m.learner_id AND u.partner_id=c.partner_id AND u.role='learner' AND u.status='active'
+        AND u.deleted_at IS NULL AND u.archived_at IS NULL
+      WHERE m.learner_id=${req.userId} AND c.partner_id=${scope.partnerId}
+      FOR UPDATE OF c, u`)).rows;
+    if (!state || !state.started) return "unavailable";
+    if (phase === "before" ? state.beforeSaved : state.afterSaved) return "saved";
+    if (checkinPhase(state) !== phase) return "unavailable";
+    // Re-read the deadline after acquiring the cohort lock: no late response
+    // may race with the one-time final report.
+    const [window] = (await tx.execute<{open:boolean}>(sql`
+      SELECT (clock_timestamp() < end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day'
+        AND (CASE WHEN ${phase}='before' THEN clock_timestamp() < end_opens_at ELSE clock_timestamp() >= end_opens_at END)) AS open
+      FROM mrb_checkin_settings WHERE cohort_id=${state.id} AND version=${CHECKIN_VERSION}`)).rows;
+    if (!window?.open) return "unavailable";
+    await tx.execute(sql`
+      INSERT INTO mrb_checkin_responses (cohort_id,learner_id,phase,version,answers,reflection)
+      VALUES (${state.id},${req.userId},${phase},${CHECKIN_VERSION},${JSON.stringify(input.answers)}::jsonb,${input.reflection})
+      ON CONFLICT (cohort_id,learner_id,phase,version) DO NOTHING`);
+    return "saved";
+  });
+  if (result !== "saved") { res.status(409).json({ error: "This check-in is no longer available. You can continue your practice." }); return; }
+  res.json({ saved: true });
+});
+
+router.get("/mrb-admin/checkin/cohorts/:id", hubOnly, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const scope = await hubScope();
+  const owner = !req.impersonatorId && req.dbUser?.role === ROLE.SUPER_ADMIN;
+  if (!scope || (!owner && !checkinLearner(req, scope))) { res.status(403).json({ error: "Not available to this account." }); return; }
+  await ensureCheckinTables();
+  const payload = await db.transaction(async tx => {
+    const [c] = (await tx.execute<any>(sql`
+      SELECT c.id,c.started_at AS "startedAt",s.end_opens_at AS "endOpensAt",
+        s.end_opens_at + ${CHECKIN_END_WINDOW_DAYS} * interval '1 day' AS "reportAt"
+      FROM mrb_launch_cohorts c LEFT JOIN mrb_checkin_settings s ON s.cohort_id=c.id AND s.version=${CHECKIN_VERSION}
+      WHERE c.id=${req.params.id} AND c.partner_id=${scope.partnerId} AND (${owner} OR c.lead_id=${req.userId})
+      FOR UPDATE OF c`)).rows;
+    if (!c) return null;
+    const pending = {owner,endOpensAt:c.endOpensAt,reportAt:c.reportAt,summary:null};
+    if (!c.endOpensAt || !c.startedAt || Date.now() < new Date(c.reportAt).valueOf()) return pending;
+    // Freeze one final aggregate (even when suppressed). Never expose live counts,
+    // recalculate after roster changes, or show individual rows or free text.
+    const [existing] = (await tx.execute<{summary:ReturnType<typeof summariseCheckins>}>(sql`
+      SELECT summary FROM mrb_checkin_reports WHERE cohort_id=${c.id} AND version=${CHECKIN_VERSION}`)).rows;
+    if (existing) return {...pending,summary:existing.summary};
+    const result = (await tx.execute<{before:Answer[]|null;after:Answer[]|null}>(sql`
+      SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM candidate_credentials cc
+        WHERE cc.candidate_id=m.learner_id AND cc.partner_id=u.partner_id AND cc.created_at < b.saved_at)
+        THEN b.answers ELSE NULL END AS before, a.answers AS after
+      FROM mrb_launch_members m JOIN users u ON u.id=m.learner_id
+      LEFT JOIN mrb_checkin_responses b ON b.cohort_id=m.cohort_id AND b.learner_id=m.learner_id AND b.phase='before' AND b.version=${CHECKIN_VERSION}
+      LEFT JOIN mrb_checkin_responses a ON a.cohort_id=m.cohort_id AND a.learner_id=m.learner_id AND a.phase='after' AND a.version=${CHECKIN_VERSION}
+      WHERE m.cohort_id=${c.id} AND u.partner_id=${scope.partnerId} AND u.role='learner' AND u.status='active'
+        AND u.deleted_at IS NULL AND u.archived_at IS NULL`)).rows;
+    const summary = summariseCheckins(result);
+    await tx.execute(sql`INSERT INTO mrb_checkin_reports (cohort_id,version,summary)
+      VALUES (${c.id},${CHECKIN_VERSION},${JSON.stringify(summary)}::jsonb)`);
+    return {...pending,summary};
+  });
+  if (!payload) { res.status(404).json({error:"No assigned cohort was found."}); return; }
+  res.json(payload);
+});
+
+router.put("/mrb-admin/checkin/cohorts/:id", hubOnly, requireAuth, requireSuperAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const scope = await hubScope();
+  if (!scope || req.impersonatorId) { res.status(403).json({ error: "Return to the Hub owner account first." }); return; }
+  const date = req.body?.endDate;
+  const end = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + "T00:00:00Z") : null;
+  if (!end || Number.isNaN(end.valueOf()) || end.toISOString().slice(0,10) !== date || end.valueOf() <= Date.now()) {
+    res.status(400).json({ error: "Choose a future date for the end check-in." }); return;
+  }
+  await ensureCheckinTables();
+  const configured = await db.transaction(async tx => {
+    const [c] = (await tx.execute<{id:string}>(sql`
+      SELECT id FROM mrb_launch_cohorts WHERE id=${req.params.id} AND partner_id=${scope.partnerId}
+        AND started_at IS NULL FOR UPDATE`)).rows;
+    if (!c) return false;
+    await tx.execute(sql`INSERT INTO mrb_checkin_settings (cohort_id,end_opens_at,version)
+      VALUES (${c.id},${end.toISOString()},${CHECKIN_VERSION})
+      ON CONFLICT (cohort_id) DO UPDATE SET end_opens_at=EXCLUDED.end_opens_at,version=EXCLUDED.version`);
+    return true;
+  });
+  if (!configured) { res.status(409).json({ error: "Check-ins must be configured before starting an assigned roster." }); return; }
+  res.json({ saved: true, endOpensAt: end.toISOString() });
 });
 
 export default router;

@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useGetMe } from '@workspace/api-client-react';
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
+import { MrbLeadershipCheckin } from '@/components/MrbLeadershipCheckin';
 import { useAdaptive } from '@/lib/adaptive';
 import { nextMove, overallProgress } from '@/lib/adaptive';
 import { useBrandTheme } from '@/context/ThemeProvider';
@@ -362,6 +363,8 @@ export function PracticeHome() {
           <p className="text-sm text-muted-foreground mt-4 max-w-2xl">{aud.guidedIntro}</p>
         )}
       </div>
+
+      <MrbLeadershipCheckin />
 
       {firstMrbCredential && (
         <EditorialCard accent className="p-6 sm:p-8 space-y-3">

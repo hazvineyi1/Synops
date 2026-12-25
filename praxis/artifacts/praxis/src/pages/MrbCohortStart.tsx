@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { useSession } from '@/context/SessionContext';
 import { Button } from '@/components/ui/button';
 import { isMrbHub } from '@/lib/hub';
+import { MrbCohortCheckin } from '@/components/MrbLeadershipCheckin';
 
 type Cohort = { id: string; label: string; startedAt: string | null; learnerCount: number };
 type CohortData = { owner: boolean; cohorts: Cohort[] };
@@ -82,6 +83,7 @@ export function MrbCohortStart() {
           <Button variant="outline" disabled={busy} onClick={() => setSelected(null)}>Cancel</Button>
         </div>
       </div>}
+      <MrbCohortCheckin id={c.id} started={!!c.startedAt} />
     </section>)}
   </main>;
 }
