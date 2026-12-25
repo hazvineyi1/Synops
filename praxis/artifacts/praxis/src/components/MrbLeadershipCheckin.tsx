@@ -18,10 +18,11 @@ export function MrbLeadershipCheckin() {
   const query = useQuery({
     queryKey: ["mrb-leadership-checkin",user?.id],
     queryFn:()=>apiFetch<LearnerCheckin>("/mrb-admin/checkin/me"),
-    enabled: isMrbHub && user?.role === "learner",
+    enabled: isMrbHub && user?.role === "learner" && !user.impersonating,
     retry:false,
   });
   if (!isMrbHub || user?.role !== "learner") return null;
+  if (user.impersonating) return <p className="text-sm" role="status">Leadership check-ins are private and only available when the learner signs in themselves.</p>;
   if (query.isError) return <p className="text-sm" role="status">Optional leadership check-in unavailable right now. <button className="underline" onClick={()=>void query.refetch()}>Try again</button>. You can continue your practice.</p>;
   if (query.data?.phase) return <CheckinForm key={user.id + query.data.phase} data={query.data} onSaved={()=>void query.refetch()}/>;
   if (query.data?.afterSaved) return <p role="status" className="text-sm">Your end-of-programme leadership check-in is saved.</p>;

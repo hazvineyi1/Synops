@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLocation, useRoute } from 'wouter';
 import { useSession } from '@/context/SessionContext';
 import { apiFetch } from '@/lib/api';
+import { isMrbHub } from '@/lib/hub';
 import { Button } from '@/components/ui/button';
 import { Users, ArrowLeft, Loader2, Plus, Lock } from 'lucide-react';
 
@@ -64,11 +65,12 @@ export function PracticeSets() {
         </div>
       )}
 
+      {isSuper && isMrbHub && <button onClick={() => navigate("/mrb-admin")} className="text-sm underline">Back to Hub administration</button>}
       {isSuper && (
         <div className="rounded-md border border-border p-4 bg-muted/30">
           <div className="text-sm font-medium mb-2">Create a set</div>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Set name (e.g. Clinical leaders — cohort 1)" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm mb-2" />
-          <textarea value={emails} onChange={(e) => setEmails(e.target.value)} rows={2} placeholder="Member emails, comma or line separated (a set of eight works well)" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Set name" placeholder="Set name (e.g. Pilot group 1)" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm mb-2" />
+          <textarea value={emails} onChange={(e) => setEmails(e.target.value)} rows={2} aria-label="Member emails" placeholder="Member emails, comma or line separated (a set of eight works well)" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
           <Button size="sm" className="mt-2 gap-1.5" disabled={busy || !title.trim()} onClick={createSet}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create set</Button>
         </div>
       )}
@@ -100,7 +102,7 @@ export function PracticeSet() {
   const [phenomenon, setPhenomenon] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = () => apiFetch<any>(`/practice/sets/${id}`).then(setData).catch((e) => setErr(e instanceof Error ? e.message : 'Could not load this set.'));
+  const load = () => { setErr(null); return apiFetch<any>(`/practice/sets/${id}`).then(setData).catch((e) => setErr(e instanceof Error ? e.message : 'Could not load this set.')); };
   useEffect(() => { if (id) load(); }, [id]);
 
   const bring = async () => {
@@ -113,7 +115,7 @@ export function PracticeSet() {
     finally { setBusy(false); }
   };
 
-  if (err) return <div className="max-w-3xl mx-auto py-10 text-sm text-red-600">{err}</div>;
+  if (err && !data) return <div role="alert" className="max-w-3xl mx-auto py-10 text-sm text-red-600">{err} <button className="underline" onClick={load}>Try again</button></div>;
   if (!data) return <div className="max-w-3xl mx-auto py-10 text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
 
   return (
@@ -122,17 +124,18 @@ export function PracticeSet() {
       <h1 className="text-2xl font-serif font-bold tracking-tight">{data.set.title}</h1>
       <div className="text-xs text-muted-foreground">{data.members.map((m) => m.name + (m.role === 'facilitator' ? ' (facilitator)' : '')).join(' · ')}</div>
 
+      {err && <p role="alert" className="text-sm text-red-600">{err} Your draft is still here. Try again or <button className="underline" onClick={load}>refresh this set</button>.</p>}
       <div className="flex items-center justify-between">
         <h2 className="font-serif font-semibold">Topics</h2>
-        <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setShowBring((v) => !v)}><Plus className="h-3.5 w-3.5" /> Bring a topic</Button>
+        <Button size="sm" variant="outline" className="gap-1.5" aria-expanded={showBring} onClick={() => setShowBring((v) => !v)}><Plus className="h-3.5 w-3.5" /> Bring a topic</Button>
       </div>
 
       {showBring && (
         <div className="rounded-md border border-primary/30 bg-primary/5 p-4 space-y-2">
-          <p className="text-xs text-muted-foreground">Bring a real experience you are trying to understand. The group will ask you questions before offering any theory.</p>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="A short title" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
-          <textarea value={experience} onChange={(e) => setExperience(e.target.value)} rows={4} placeholder="What happened? Describe it plainly, as if telling a colleague." className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
-          <textarea value={phenomenon} onChange={(e) => setPhenomenon(e.target.value)} rows={2} placeholder="What are you trying to understand about it? (optional)" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+          <p className="text-xs text-muted-foreground">Bring a real experience you are trying to understand. Everyone in this learning set can read it; use roles, not names, and leave out patient, client, employee or other identifying details. The group will ask questions before offering possible explanations.</p>
+          <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Topic title" placeholder="A short title" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+          <textarea value={experience} onChange={(e) => setExperience(e.target.value)} rows={4} aria-label="Describe what happened" placeholder="What happened? Describe it plainly, as if telling a colleague." className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+          <textarea value={phenomenon} onChange={(e) => setPhenomenon(e.target.value)} rows={2} aria-label="What are you trying to understand? Optional" placeholder="What are you trying to understand about it? (optional)" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
           <Button size="sm" className="gap-1.5" disabled={busy || !title.trim() || !experience.trim()} onClick={bring}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Post to the set</Button>
         </div>
       )}
@@ -164,7 +167,7 @@ export function PracticeTopic() {
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = () => apiFetch<any>(`/practice/topics/${tid}`).then(setData).catch((e) => setErr(e instanceof Error ? e.message : 'Could not load this topic.'));
+  const load = () => { setErr(null); return apiFetch<any>(`/practice/topics/${tid}`).then(setData).catch((e) => setErr(e instanceof Error ? e.message : 'Could not load this topic.')); };
   useEffect(() => { if (tid) load(); }, [tid]);
 
   const post = async () => {
@@ -181,7 +184,7 @@ export function PracticeTopic() {
     finally { setBusy(false); }
   };
 
-  if (err) return <div className="max-w-3xl mx-auto py-10 text-sm text-red-600">{err}</div>;
+  if (err && !data) return <div role="alert" className="max-w-3xl mx-auto py-10 text-sm text-red-600">{err} <button className="underline" onClick={load}>Try again</button></div>;
   if (!data) return <div className="max-w-3xl mx-auto py-10 text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
 
   const t = data.topic;
@@ -191,12 +194,17 @@ export function PracticeTopic() {
   const kindLabel: Record<string, string> = { question: 'Question', answer: 'Answer', lens: 'Possible explanation' };
 
   // What the compose box does depends on who you are and the phase.
-  const composeLabel = isClosed ? '' : t.isAuthor ? 'Answer the questions' : isLenses ? 'Suggest an explanation' : 'Ask a question';
+  const composeLabel = isClosed ? '' : t.isAuthor ? (isLenses ? 'Respond to the explanations' : 'Answer the questions') : isLenses ? 'Suggest an explanation' : 'Ask a question';
+  const hasAnswered = data.posts.some(p => p.kind === "answer") && data.posts.some(p => p.kind === "question");
+  const questionsThisRound = data.posts.some(p=>p.kind === "question" && p.round === t.round);
+  const questionForm = !t.isAuthor && isQuestions;
+  const questionValid = !isMrbHub || !questionForm || /[?？؟]$/.test(body.trim());
+  const canReply = !isMrbHub || !t.isAuthor || !isQuestions || questionsThisRound;
   const composePlaceholder = t.isAuthor
-    ? 'Answer what the group has asked so far. Posting an answer opens the next round of questions.'
+    ? (isLenses ? 'Respond to the possible explanations people have suggested. Which fits, and why?' : 'Answer what the group has asked this round. Posting an answer opens the next round of questions.')
     : isLenses
       ? 'Suggest an idea or theory that might explain what is going on, and why.'
-      : 'Ask an open question that helps them understand what happened. No advice yet.';
+      : 'Ask an open question that helps them understand what happened. End with a question mark. No advice yet.';
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
@@ -214,7 +222,7 @@ export function PracticeTopic() {
 
       {isQuestions && (
         <div className="text-xs text-muted-foreground bg-muted/40 border border-border rounded px-3 py-2">
-          Round one is for <strong>questions only</strong> — no advice or solutions yet. Good questions are how the group helps {t.isAuthor ? 'you' : t.author.split(' ')[0]} understand what happened.
+          This phase is for <strong>questions only</strong> — no advice or solutions yet. Good questions are how the group helps {t.isAuthor ? 'you' : t.author.split(' ')[0]} understand what happened.
         </div>
       )}
 
@@ -229,27 +237,32 @@ export function PracticeTopic() {
             <p className="text-sm mt-1.5 whitespace-pre-wrap">{p.body}</p>
           </div>
         ))}
-        {data.posts.length === 0 && <p className="text-sm text-muted-foreground">{t.isAuthor ? 'No questions yet — the group will start asking.' : 'Be the first to ask a question.'}</p>}
+        {data.posts.length === 0 && <p className="text-sm text-muted-foreground">{isClosed ? 'No contributions were recorded before this topic closed.' : isLenses ? 'No contributions yet.' : t.isAuthor ? 'No questions yet. Wait for the group to ask.' : 'Be the first to ask a question.'}</p>}
       </div>
 
       {!isClosed && (
         <div className="rounded-md border border-border bg-background p-3">
           <div className="text-sm font-medium">{composeLabel}</div>
           {!t.isAuthor && isQuestions && (
-            <div className="text-xs text-muted-foreground mt-0.5">You have asked {data.myQuestionsThisRound} of {data.minQuestionsPerRound} questions this round.</div>
+            <div className="text-xs text-muted-foreground mt-0.5">You have asked {data.myQuestionsThisRound} questions this round. Aim for at least {data.minQuestionsPerRound}.</div>
           )}
-          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder={composePlaceholder} className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+          <p className="text-xs text-muted-foreground mt-1">Visible to members of this set. Do not include identifying details.</p>
+          {err && <p role="alert" className="text-sm text-red-600">{err} Your text is still here. Try again or <button className="underline" onClick={load}>refresh the topic</button>.</p>}
+          {!canReply && <p role="status" className="text-xs">Wait for a question in this round before posting an answer.</p>}
+          {questionForm && !questionValid && body.trim() && <p className="text-xs">End your question with a question mark.</p>}
+          <textarea aria-label={composeLabel} value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder={composePlaceholder} className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
           <div className="mt-2 flex items-center gap-2">
-            <Button size="sm" className="gap-1.5" disabled={busy || !body.trim()} onClick={post}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Post {composeLabel.toLowerCase().startsWith('ask') ? 'question' : composeLabel.toLowerCase().startsWith('suggest') ? 'explanation' : 'answer'}</Button>
+            <Button size="sm" className="gap-1.5" disabled={busy || !body.trim() || !questionValid || !canReply} onClick={post}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Post {composeLabel.toLowerCase().startsWith('ask') ? 'question' : composeLabel.toLowerCase().startsWith('suggest') ? 'explanation' : 'answer'}</Button>
+            {t.isAuthor && isQuestions && !hasAnswered && isMrbHub && <span className="text-xs">Answer a group question before moving to explanations.</span>}
             {t.isAuthor && (
-              <Button size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={advance}>
+              <Button size="sm" variant="outline" className="gap-1.5" disabled={busy || (isMrbHub && isQuestions && !hasAnswered)} onClick={advance}>
                 {isQuestions ? 'Move to possible explanations' : 'Close this topic'}
               </Button>
             )}
           </div>
         </div>
       )}
-      {isClosed && <div className="text-sm text-muted-foreground flex items-center gap-2"><Lock className="h-4 w-4" /> This discussion is closed. You can still read it. Suggested explanations may be reviewed for the library.</div>}
+      {isClosed && <div className="text-sm text-muted-foreground flex items-center gap-2"><Lock className="h-4 w-4" /> This discussion is closed. You can still read it.</div>}
     </div>
   );
 }

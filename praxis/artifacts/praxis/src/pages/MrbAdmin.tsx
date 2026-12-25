@@ -71,7 +71,7 @@ function OverviewTab({ go }: { go: (t: string) => void }) {
         <Stat label="Learners" value={data.learners} />
         <Stat label="Tutors" value={data.tutors} />
         <Stat label="Active in the last 7 days" value={data.active7} />
-        <Stat label="Quiet for 14 days or more" value={data.inactive14} hint="Candidates for a nudge" />
+        <Stat label="Quiet for 14 days or more" value={data.inactive14} hint="No recorded sign-in, reflection or Learning Set post" />
         <Stat label="Credentials chosen" value={data.chosen} />
         <Stat label="Learner marked as submitted" value={data.submitted} hint="Not confirmed by the MRB portal" />
         <Stat label="Hub records marked reviewed" value={data.reviewed} hint="Official review is in the MRB portal" />
@@ -201,12 +201,13 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
 
 // ── Learners (statistics) ───────────────────────────────────────────────────────────────────────
 function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => void }) {
-  const { data = [], isLoading } = useQuery({ queryKey: ['mrb-learners'], queryFn: () => apiFetch<LearnerRow[]>('/mrb-admin/learners') });
+  const { data = [], isLoading, isError: learnersError, refetch: reloadLearners } = useQuery({ queryKey: ['mrb-learners'], queryFn: () => apiFetch<LearnerRow[]>('/mrb-admin/learners') });
   const [open, setOpen] = useState<string | null>(null);
   const detail = useQuery({ queryKey: ['mrb-learner', open], enabled: !!open, queryFn: () => apiFetch<any>(`/mrb-admin/learners/${open}`) });
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Sorted with the quietest learners first. "Submitted" counts credentials a learner has marked as handed over; review itself happens in MRB's portal.</p>
+      {learnersError && <p role="alert">Could not load learners. <button onClick={()=>void reloadLearners()} className="underline">Try again</button></p>}
+      <p className="text-sm text-muted-foreground">Sorted with the quietest learners first. Activity means a sign-in, saved reflection or Learning Set contribution. "Submitted" counts credentials a learner has marked as handed over; review itself happens in MRB's portal.</p>
       <Card className="rounded-none overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted-foreground"><tr><th className="p-3">Learner</th><th>Last activity</th><th>Credentials</th><th>Reflections</th><th>Plan approved</th><th>Submitted</th><th>Tutor</th><th></th></tr></thead>
@@ -225,13 +226,13 @@ function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => 
                         onClick={(event) => { event.stopPropagation(); toggleDetails(); }}>{name(l)}</button>
                       <div className="text-xs text-muted-foreground">{l.status === 'pending' ? 'Waiting for approval' : l.email}</div>
                     </td>
-                    <td>{d === null ? 'Never' : d === 0 ? 'Today' : `${d} days ago`}{d !== null && d >= 14 && <Badge variant="outline" className="ml-2">Quiet</Badge>}</td>
+                    <td>{d === null ? 'Never' : d === 0 ? 'Today' : `${d} days ago`}{l.status === 'active' && (d === null || d >= 14) && <Badge variant="outline" className="ml-2">Quiet</Badge>}</td>
                     <td>{l.credentials}</td><td>{l.reflections}</td><td>{l.plansApproved}/{l.credentials}</td><td>{l.submitted + l.reviewed}</td><td>{l.tutors ?? <span className="text-muted-foreground">None</span>}</td>
                     <td className="pr-3"><Button size="sm" variant="outline" className="rounded-none" onClick={(e) => { e.stopPropagation(); onMessage(l.id, name(l)); }}>Message</Button></td>
                   </tr>
                   {expanded && (
                     <tr id={`mrb-learner-${l.id}`} className="bg-muted/30"><td colSpan={8} className="p-4">
-                      {detail.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : detail.data && (
+                      {detail.isError ? <p role="alert">Could not load learner details. <button onClick={()=>void detail.refetch()} className="underline">Try again</button></p> : detail.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : detail.data && (
                         <div className="grid md:grid-cols-2 gap-4">
                           <div className="space-y-2">
                             <div className="text-xs font-medium text-muted-foreground">Credentials</div>
@@ -264,16 +265,17 @@ function LearnersTab({ onMessage }: { onMessage: (id: string, label: string) => 
 
 // ── Tutors (engagement) ─────────────────────────────────────────────────────────────────────────
 function TutorsTab({ onMessage }: { onMessage: (id: string, label: string) => void }) {
-  const { data = [], isLoading } = useQuery({ queryKey: ['mrb-tutors'], queryFn: () => apiFetch<TutorRow[]>('/mrb-admin/tutors') });
+  const { data = [], isLoading, isError: tutorsError, refetch: reloadTutors } = useQuery({ queryKey: ['mrb-tutors'], queryFn: () => apiFetch<TutorRow[]>('/mrb-admin/tutors') });
   return (
     <div className="space-y-3">
+      {tutorsError && <p role="alert">Could not load tutors. <button onClick={()=>void reloadTutors()} className="underline">Try again</button></p>}
       <p className="text-sm text-muted-foreground">These are the tutor interactions the hub records: learners assigned, learning plans approved, Learning Set posts, sign-ins, and how many of their learners have gone quiet. Calls and WhatsApp conversations outside the hub are not visible here.</p>
       <Card className="rounded-none overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted-foreground"><tr><th className="p-3">Tutor</th><th>Learners</th><th>Quiet learners</th><th>Plans approved</th><th>Plans waiting</th><th>Learning Set posts</th><th>Last sign-in</th><th></th></tr></thead>
           <tbody>
             {isLoading && <tr><td className="p-3" colSpan={8}><Loader2 className="h-4 w-4 animate-spin" /></td></tr>}
-            {!isLoading && data.length === 0 && <tr><td className="p-3 text-muted-foreground" colSpan={8}>No tutors yet.</td></tr>}
+            {!isLoading && !tutorsError && data.length === 0 && <tr><td className="p-3 text-muted-foreground" colSpan={8}>No tutors yet.</td></tr>}
             {data.map((t) => (
               <tr key={t.id} className="border-t">
                 <td className="p-3"><div className="font-medium">{name(t)}</div><div className="text-xs text-muted-foreground">{t.email}</div></td>
@@ -440,24 +442,27 @@ function JoinLinksTab() {
 
 // ── Settings ────────────────────────────────────────────────────────────────────────────────────
 function SettingsTab() {
+  const owner=useSession().user?.role === "super_admin";
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ['mrb-settings'], queryFn: () => apiFetch<Settings>('/mrb-admin/settings') });
+  const { data, error, refetch } = useQuery({ queryKey: ['mrb-settings'], queryFn: () => apiFetch<Settings>('/mrb-admin/settings') });
   const save = useMutation({ mutationFn: (body: object) => apiFetch<Settings>('/mrb-admin/settings', { method: 'PUT', body: JSON.stringify(body) }), onSuccess: (r) => qc.setQueryData(['mrb-settings'], r) });
+  if (error) return <p role="alert">Could not load settings. <button className="underline" onClick={()=>void refetch()}>Try again</button></p>;
   if (!data) return <Loader2 className="h-5 w-5 animate-spin" />;
   return (
     <Card className="rounded-none p-4 space-y-4 max-w-2xl">
       <div>
         <div className="text-sm font-medium">Gradebook</div>
-        <p className="text-sm text-muted-foreground mt-1">Turn the gradebook on or off for the hub, and choose how outcomes are recorded. MRB's own portal review stays separate and is not changed by this.</p>
+        <p className="text-sm text-muted-foreground mt-1">{owner ? "Hub configuration is managed by Synops. MRB’s own portal controls formal credential decisions." : "Read-only settings. Synops controls Hub configuration; MRB controls formal review in its own portal."}</p>
       </div>
-      <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={data.gradebookEnabled} onChange={(e) => save.mutate({ gradebookEnabled: e.target.checked })} /> Gradebook is {data.gradebookEnabled ? 'on' : 'off'}</label>
+      <label className="text-sm flex items-center gap-2"><input type="checkbox" disabled={!owner || save.isPending} checked={data.gradebookEnabled} onChange={(e) => save.mutate({ gradebookEnabled: e.target.checked })} /> Gradebook is {data.gradebookEnabled ? 'on' : 'off'}</label>
       <div className="space-y-1">
         <div className="text-xs text-muted-foreground">How outcomes are recorded</div>
         <div className="flex flex-wrap gap-2">
-          {data.gradingModes.map((m) => <Button key={m} size="sm" variant={data.gradingMode === m ? 'default' : 'outline'} className="rounded-none" onClick={() => save.mutate({ gradingMode: m })}>{GRADING_LABEL[m] ?? m}</Button>)}
+          {data.gradingModes.map((m) => <Button key={m} disabled={!owner || save.isPending} size="sm" variant={data.gradingMode === m ? 'default' : 'outline'} className="rounded-none" onClick={() => save.mutate({ gradingMode: m })}>{GRADING_LABEL[m] ?? m}</Button>)}
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">The choice is saved now. Showing it to learners and tutors inside each credential is the next step of this work.</p>
+      {save.error && <p role="alert">{errText(save.error)}</p>}
+      <p className="text-xs text-muted-foreground">These settings do not grade any learner reflection or determine MRB credential outcomes.</p>
     </Card>
   );
 }
@@ -506,7 +511,7 @@ export function MrbAdmin() {
         <h1 className="text-2xl font-semibold">Hub administration</h1>
       </div>
       {user?.role === 'super_admin' && <>
-        <Link to="/cohort-start" className="text-sm underline">Prepare a cohort</Link>
+        <div className="flex flex-wrap gap-4"><Link to="/cohort-start" className="text-sm underline">Prepare a cohort</Link><Link to="/practice/sets" className="text-sm underline">Manage learning sets</Link></div>
         <ViewAsPanel />
       </>}
       <Tabs value={tab} onValueChange={setTab}>

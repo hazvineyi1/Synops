@@ -100,7 +100,7 @@ type Evidence = { id: string; kind: string; title: string | null; body: string |
 type ChatMsg = { role: 'user' | 'assistant'; content: string; kind?: 'chat' | 'observation' | 'analysis' };
 
 const GIBBS = [
-  { key: 'description', label: 'What happened', hint: 'Describe the situation plainly. Who, what, when.' },
+  { key: 'description', label: 'What happened', hint: 'Describe the situation plainly. Use roles, not names; what happened and when?' },
   { key: 'feelings', label: 'Feelings', hint: 'How did you feel? How did others feel, or likely feel?' },
   { key: 'evaluation', label: 'Evaluation', hint: 'What was good or bad about it?' },
   { key: 'analysis', label: 'Analysis', hint: 'Why? Bring in a leadership idea only where your decision needs it.' },
@@ -116,7 +116,7 @@ const stageLabel = (k: string) => GIBBS.find((g) => g.key === k)?.label ?? EXTRA
 const CYCLE = [
   { key: 'e', label: 'Experience', focus: 'Capture what you actually did', reflect: ['description'],
     coach: 'Walk me through what actually happened. Who was involved, and what did you decide?',
-    guide: 'Describe what actually happened, in plain words, as if you were telling a colleague over coffee. Who was there? What did you do, step by step? What did you decide, and why? Do not polish it or justify yourself yet, just capture the real moment.',
+    guide: 'Describe what actually happened, in plain words, as if you were telling a colleague over coffee. Who was involved (use roles, never names)? What did you do, step by step? What did you decide, and why? Do not polish it or justify yourself yet, just capture the real moment.',
     starters: ['What actually happened was', 'The moment I mean is', 'I decided to', 'What I did was'],
     strong: 'Specific and first-person: "On Tuesday I noticed two students had stopped writing, so I paired them rather than pushing them on alone, because I judged the block was confidence, not ability." Names a real moment, a decision, and a reason.',
     weak: 'Vague and general: "The lesson went fine and most people did the work." No moment, no decision, nothing a reviewer can actually see you do.' },
@@ -614,7 +614,7 @@ function TwinPanel({ cc, reflections, readOnly, onSaved, coachName = 'Mutale', o
 }
 
 const MOVES = [
-  { key: 'description', label: 'What happened', hint: 'Describe the situation plainly: who, what, when.' },
+  { key: 'description', label: 'What happened', hint: 'Describe the situation plainly: roles, what happened, and when.' },
   { key: 'feelings', label: 'Feelings', hint: 'Name how you felt, and how others felt or likely felt.' },
   { key: 'evaluation', label: 'Evaluation', hint: 'What was good or bad about how it went?' },
   { key: 'analysis', label: 'Analysis', hint: 'Why did it unfold that way? Bring in an idea where your decision needs it.' },
@@ -680,7 +680,7 @@ function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = 
   return (
     <Card className="rounded-none p-5 space-y-3">
       <div className="flex items-center gap-2 ed-overline text-foreground"><Target className="h-4 w-4 text-primary" /> Prediction and surprise</div>
-      <p className="text-xs text-muted-foreground">Name what you expected before it happened, then what actually happened. The gap between them, the surprise, is where the learning is. This is predictive processing: a broken prediction teaches you the most.</p>
+      <p className="text-xs text-muted-foreground">Name what you expected before it happened, then what actually happened. The gap between them, the surprise, is where the learning is. A difference between what you expected and what happened can help you notice something new.</p>
       {showList && pairCount > 0 && (
         <ol className="space-y-3">
           {Array.from({ length: pairCount }).map((_, i) => {
@@ -1236,7 +1236,7 @@ const JUSTICE_EXAMPLES: Record<string, { strong: string; weak: string }> = {
 
 // Leadership-audience variants (MRB), framed for leaders reflecting on their own work.
 const EVE_FIELDS_LEADERSHIP: Record<string, { label: string; hint: string; opener: string }> = {
-  description: { label: 'What happened', hint: 'A plain account of the moment: who, what, when.', opener: "Let's capture what actually happened. Walk me through the moment at work, what did you do, and when?" },
+  description: { label: 'What happened', hint: 'A plain account of the moment: roles, what happened, and when.', opener: "Let's capture what actually happened, using roles rather than names. What did you do, and when?" },
   feelings: { label: 'Feelings', hint: 'How you felt, and how the people involved felt or likely felt.', opener: 'What was it like in that moment, for you and for the people involved?' },
   evaluation: { label: 'Evaluation', hint: 'What was good or bad about how it went.', opener: 'As you look back, what went well, and what did not?' },
   analysis: { label: 'Analysis', hint: 'Why it went the way it did; the principle underneath.', opener: 'Why do you think it went the way it did? What is the principle underneath it?' },

@@ -502,11 +502,12 @@ router.get("/practice/me", requireAuth, async (req, res) => {
 
 // POST /practice/me/credentials -- choose a credential (with justification + order).
 router.post("/practice/me/credentials", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb" && req.dbUser?.role !== "learner") { res.status(403).json({ error: "Only a learner can choose their own credential." }); return; }
   const uid = req.userId!;
   const { credentialId, justification, sort } = req.body ?? {};
   if (!credentialId) { res.status(400).json({ error: "credentialId is required" }); return; }
   const cred = await rows<{ partner_id: string }>(sql`SELECT partner_id FROM practice_credentials WHERE id = ${credentialId} LIMIT 1`);
-  if (!cred[0]) { res.status(404).json({ error: "Credential not found" }); return; }
+  if (!cred[0] || (hubMode() === "mrb" && cred[0].partner_id !== req.dbUser?.partnerId)) { res.status(404).json({ error: "Credential not found" }); return; }
   const inserted = await rows(sql`
     INSERT INTO candidate_credentials (candidate_id, credential_id, partner_id, sort, justification, status)
     VALUES (${uid}, ${credentialId}, ${cred[0].partner_id}, ${Number(sort) || 0}, ${justification ?? null}, 'chosen')
@@ -2068,6 +2069,26 @@ router.post("/practice/sets", requireAuth, requireSuperAdmin, async (req, res) =
   await runPracticeDDL();
   const title = String(req.body?.title ?? "").trim();
   if (!title) { res.status(400).json({ error: "title is required" }); return; }
+  if (hubMode() === "mrb") {
+    const [partner] = await rows<{id:string}>(sql`SELECT id FROM partners WHERE slug='the-mrb' LIMIT 1`);
+    if (!partner || req.impersonatorId || (req.body?.partnerId && req.body.partnerId !== partner.id)) { res.status(403).json({error:"Only the Hub owner may prepare MRB learning sets."}); return; }
+    const emails = Array.isArray(req.body?.emails) && req.body.emails.every((x:unknown)=>typeof x==="string") ?
+      [...new Set<string>(req.body.emails.map((e:string)=>e.trim().toLowerCase()).filter(Boolean))] : [];
+    if (emails.length > 50) { res.status(400).json({error:"Choose no more than 50 members."}); return; }
+    const result = await db.transaction(async tx => {
+      const members = emails.length ? (await tx.execute<{id:string}>(sql`SELECT id FROM users WHERE partner_id=${partner.id}
+        AND lower(email) IN (${sql.join(emails.map(e=>sql`${e}`),sql`, `)})
+        AND ((role='learner' AND status IN ('pending','active')) OR (role='coach' AND status='active'))
+        AND deleted_at IS NULL AND archived_at IS NULL`)).rows : [];
+      if (members.length !== emails.length) return null;
+      const [set] = (await tx.execute<{id:string}>(sql`INSERT INTO learning_sets(partner_id,title) VALUES (${partner.id},${title.slice(0,200)}) RETURNING id`)).rows;
+      await tx.execute(sql`INSERT INTO learning_set_members(set_id,user_id,role) VALUES (${set.id},${req.userId},'facilitator')`);
+      for (const m of members) await tx.execute(sql`INSERT INTO learning_set_members(set_id,user_id,role) VALUES (${set.id},${m.id},'member')`);
+      return {id:set.id,added:members.length};
+    });
+    if (!result) { res.status(400).json({error:"Choose only learners or active tutors registered in the MRB Hub. Check all member email addresses."}); return; }
+    res.status(201).json(result); return;
+  }
   const partnerId = req.body?.partnerId ? String(req.body.partnerId) : null;
   const [set] = await rows<{ id: string }>(sql`INSERT INTO learning_sets (partner_id, title) VALUES (${partnerId}, ${title.slice(0, 200)}) RETURNING id`);
   await db.execute(sql`INSERT INTO learning_set_members (set_id, user_id, role) VALUES (${set.id}, ${req.userId!}, 'facilitator') ON CONFLICT (set_id, user_id) DO NOTHING`);
@@ -2082,6 +2103,22 @@ router.post("/practice/sets", requireAuth, requireSuperAdmin, async (req, res) =
 
 // POST /practice/sets/:id/members (super admin) { emails: string[] }
 router.post("/practice/sets/:id/members", requireAuth, requireSuperAdmin, async (req, res) => {
+  if (hubMode() === "mrb") {
+    const [p] = await rows<{id:string}>(sql`SELECT id FROM partners WHERE slug='the-mrb' LIMIT 1`);
+    const [set] = await rows<{partner_id:string|null}>(sql`SELECT partner_id FROM learning_sets WHERE id=${req.params.id} LIMIT 1`);
+    if (!p || !set || (set.partner_id !== null && set.partner_id !== p.id) || req.impersonatorId) { res.status(404).json({error:"Learning set not found."}); return; }
+    const emails = Array.isArray(req.body?.emails) && req.body.emails.every((x:unknown)=>typeof x==="string") ?
+      [...new Set<string>(req.body.emails.map((e:string)=>e.trim().toLowerCase()).filter(Boolean))] : [];
+    if (emails.length > 50) { res.status(400).json({error:"Choose no more than 50 members."}); return; }
+    const members = emails.length ? await rows<{id:string}>(sql`SELECT id FROM users WHERE partner_id=${p.id}
+      AND lower(email) IN (${sql.join(emails.map(e=>sql`${e}`),sql`, `)})
+      AND ((role='learner' AND status IN ('pending','active')) OR (role='coach' AND status='active'))
+      AND deleted_at IS NULL AND archived_at IS NULL`) : [];
+    if (members.length !== emails.length) { res.status(400).json({error:"Check member emails; choose only registered MRB learners or active tutors."}); return; }
+    let added=0;
+    await db.transaction(async tx=>{for(const m of members){const inserted=await tx.execute(sql`INSERT INTO learning_set_members(set_id,user_id,role) VALUES (${req.params.id},${m.id},'member') ON CONFLICT (set_id,user_id) DO NOTHING RETURNING user_id`);added+=inserted.rows.length;}});
+    res.json({added}); return;
+  }
   const emails: string[] = Array.isArray(req.body?.emails) ? req.body.emails.map((e: any) => String(e).trim().toLowerCase()).filter(Boolean) : [];
   let added = 0;
   for (const email of emails.slice(0, 50)) {
@@ -2155,6 +2192,32 @@ router.get("/practice/topics/:id", requireAuth, async (req, res) => {
 // non-authors; the author's post is an answer, which opens the next round. In the lens phase, non-authors
 // propose lenses. Enforced server-side, so the structure does the facilitating.
 router.post("/practice/topics/:id/posts", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") {
+    const body=String(req.body?.body??"").trim();
+    if (!body || body.length>6000){res.status(400).json({error:"Write something between 1 and 6,000 characters."});return;}
+    const out=await db.transaction(async tx=>{
+      const [t]=(await tx.execute<{set_id:string;author_id:string;status:string;round:number}>(sql`SELECT set_id,author_id,status,round FROM learning_set_topics WHERE id=${req.params.id} FOR UPDATE`)).rows;
+      if (!t)return "missing";
+      const [member]=(await tx.execute(sql`SELECT 1 FROM learning_set_members WHERE set_id=${t.set_id} AND user_id=${req.userId}`)).rows;
+      if(!member)return "forbidden";
+      if(t.status==="closed")return "closed";
+      const author=t.author_id===req.userId;
+      const kind=author?"answer":t.status==="lenses"?"lens":"question";
+      if(kind==="question"&&!/[?？؟]$/.test(body))return "not-question";
+      if(author&&t.status==="questions"){
+        const [asked]=(await tx.execute(sql`SELECT 1 FROM learning_set_posts WHERE topic_id=${req.params.id} AND kind='question' AND round=${t.round} LIMIT 1`)).rows;
+        if(!asked)return "wait-question";
+      }
+      await tx.execute(sql`INSERT INTO learning_set_posts(topic_id, author_id,kind,body,round) VALUES (${req.params.id},${req.userId},${kind},${body},${t.round})`);
+      await tx.execute(sql`UPDATE learning_set_topics SET round=round+${author&&t.status==="questions"?1:0},updated_at=now() WHERE id=${req.params.id}`);
+      return {kind};
+    });
+    if(typeof out==="object"){res.status(201).json({ok:true,...out});return;}
+    if(out==="missing"){res.status(404).json({error:"Not found"});return;}
+    if(out==="forbidden"){res.status(403).json({error:"Not a member"});return;}
+    const errors:Record<string,string>={"closed":"This topic is closed.","not-question":"Ask a question, ending with a question mark. Save advice or explanations for the next phase.","wait-question":"Wait for the group to ask a question in this round before answering."};
+    res.status(400).json({error:errors[out]??"Could not post."});return;
+  }
   const t = (await rows<{ set_id: string; author_id: string; status: string; round: number }>(
     sql`SELECT set_id, author_id, status, round FROM learning_set_topics WHERE id = ${req.params.id} LIMIT 1`))[0];
   if (!t) { res.status(404).json({ error: "Not found" }); return; }
@@ -2178,6 +2241,26 @@ router.post("/practice/topics/:id/posts", requireAuth, async (req, res) => {
 
 // POST /practice/topics/:id/advance — the author moves the topic on: questions → lenses → closed.
 router.post("/practice/topics/:id/advance", requireAuth, async (req, res) => {
+  if(hubMode()==="mrb"){
+    const result=await db.transaction(async tx=>{
+      const [t]=(await tx.execute<{set_id:string;author_id:string;status:string}>(sql`SELECT set_id,author_id,status FROM learning_set_topics WHERE id=${req.params.id} FOR UPDATE`)).rows;
+      if(!t)return "missing";
+      if(t.author_id!==req.userId)return "forbidden";
+      if(t.status==="closed")return "closed";
+      if(t.status==="questions"){
+        const [eligible]=(await tx.execute<{ready:boolean}>(sql`SELECT EXISTS(SELECT 1 FROM learning_set_posts WHERE topic_id=${req.params.id} AND kind='question') AND EXISTS(SELECT 1 FROM learning_set_posts WHERE topic_id=${req.params.id} AND kind='answer') AS ready`)).rows;
+        if(!eligible?.ready)return "wait";
+      }
+      const status=t.status==="questions"?"lenses":"closed";
+      await tx.execute(sql`UPDATE learning_set_topics SET status=${status},updated_at=now() WHERE id=${req.params.id}`);
+      return {status};
+    });
+    if(typeof result==="object"){res.json({ok:true,...result});return;}
+    if(result==="missing"){res.status(404).json({error:"Not found"});return;}
+    if(result==="forbidden"){res.status(403).json({error:"Only the person who brought this can move it on."});return;}
+    if(result==="closed"){res.json({ok:true,status:"closed"});return;}
+    res.status(409).json({error:"Answer a group question before moving to possible explanations."});return;
+  }
   const t = (await rows<{ author_id: string; status: string }>(sql`SELECT author_id, status FROM learning_set_topics WHERE id = ${req.params.id} LIMIT 1`))[0];
   if (!t) { res.status(404).json({ error: "Not found" }); return; }
   if (t.author_id !== req.userId!) { res.status(403).json({ error: "Only the person who brought this can move it on." }); return; }

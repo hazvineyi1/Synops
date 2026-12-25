@@ -116,6 +116,17 @@ const requireHubAdmin = (req: Request, res: Response, next: NextFunction) => {
 
 const adminChain = [hubOnly, requireAuth, requireHubAdmin];
 
+// Activity is a sign-in, a saved reflection, or a Learning Set contribution.
+function learnerActivity(alias: "u" | "l") {
+  const id = sql.raw(alias + ".id"), signIn = sql.raw(alias + ".last_login_at");
+  return sql`GREATEST(${signIn},
+    (SELECT max(r.created_at) FROM reflection_entries r JOIN candidate_credentials cc ON cc.id=r.candidate_credential_id WHERE cc.candidate_id=${id}),
+    (SELECT max(p.created_at) FROM learning_set_posts p WHERE p.author_id=${id}))`;
+}
+function quietActivity(alias: "u" | "l") {
+  return sql`(${learnerActivity(alias)} IS NULL OR ${learnerActivity(alias)} <= now() - interval '14 days')`;
+}
+
 function personOut(u: any) {
   return {
     id: u.id, email: u.email, firstName: u.firstName ?? null, lastName: u.lastName ?? null,
@@ -238,9 +249,9 @@ router.get("/mrb-admin/overview", ...adminChain, async (_req, res) => {
       count(*) FILTER (WHERE role = 'learner' AND status IN ('active','invited'))::int AS learners,
       count(*) FILTER (WHERE role = 'coach' AND status IN ('active','invited'))::int AS tutors,
       count(*) FILTER (WHERE status = 'pending')::int AS pending,
-      count(*) FILTER (WHERE role = 'learner' AND status = 'active' AND last_login_at > now() - interval '7 days')::int AS active7,
-      count(*) FILTER (WHERE role = 'learner' AND status = 'active' AND (last_login_at IS NULL OR last_login_at < now() - interval '14 days'))::int AS inactive14
-    FROM users WHERE partner_id = ${pid}`);
+      count(*) FILTER (WHERE role = 'learner' AND status = 'active' AND ${learnerActivity('u')} > now() - interval '7 days')::int AS active7,
+      count(*) FILTER (WHERE role = 'learner' AND status = 'active' AND ${quietActivity('u')})::int AS inactive14
+    FROM users u WHERE partner_id = ${pid}`);
   const [creds] = await rows(sql`
     SELECT count(*)::int AS chosen,
       count(*) FILTER (WHERE status = 'submitted')::int AS submitted,
@@ -427,17 +438,14 @@ router.get("/mrb-admin/learners", ...adminChain, async (_req, res) => {
       (SELECT count(*)::int FROM candidate_credentials cc WHERE cc.candidate_id = u.id AND cc.plan_approved_at IS NOT NULL) AS plans_approved,
       (SELECT count(*)::int FROM reflection_entries r JOIN candidate_credentials cc ON cc.id = r.candidate_credential_id WHERE cc.candidate_id = u.id) AS reflections,
       (SELECT count(*)::int FROM evidence_items e JOIN candidate_credentials cc ON cc.id = e.candidate_credential_id WHERE cc.candidate_id = u.id) AS evidence,
-      GREATEST(
-        u.last_login_at,
-        (SELECT max(r.created_at) FROM reflection_entries r JOIN candidate_credentials cc ON cc.id = r.candidate_credential_id WHERE cc.candidate_id = u.id),
-        (SELECT max(e.created_at) FROM evidence_items e JOIN candidate_credentials cc ON cc.id = e.candidate_credential_id WHERE cc.candidate_id = u.id)
-      ) AS last_activity,
+      ${learnerActivity('u')} AS last_activity,
       (SELECT string_agg(coalesce(t.first_name || ' ' || t.last_name, t.email), ', ')
          FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = u.id) AS tutors
     FROM users u
     WHERE u.partner_id = ${scope.partnerId} AND u.role = 'learner' AND u.status IN ('active','invited','pending')
     ORDER BY last_activity ASC NULLS FIRST
-    LIMIT 1000`).catch(() => []);
+    LIMIT 1000`).catch((err) => { _req.log?.error({err},"MRB list query failed"); return null; });
+  if(!list){res.status(503).json({error:"Could not load this list. Please try again."});return;}
   res.json(list.map((r: any) => ({
     id: r.id, email: r.email, firstName: r.first_name, lastName: r.last_name, status: r.status,
     lastLoginAt: r.last_login_at, lastActivity: r.last_activity, credentials: r.credentials, submitted: r.submitted,
@@ -488,12 +496,13 @@ router.get("/mrb-admin/tutors", ...adminChain, async (_req, res) => {
       (SELECT count(*)::int FROM learning_set_posts p WHERE p.author_id = t.id) AS set_posts,
       (SELECT max(p.created_at) FROM learning_set_posts p WHERE p.author_id = t.id) AS last_set_post,
       (SELECT count(*)::int FROM tutor_assignments ta JOIN users l ON l.id = ta.candidate_id
-         WHERE ta.tutor_id = t.id AND (l.last_login_at IS NULL OR l.last_login_at < now() - interval '14 days')) AS quiet_learners,
+         WHERE ta.tutor_id = t.id AND l.status='active' AND ${quietActivity('l')}) AS quiet_learners,
       (SELECT count(*)::int FROM tutor_assignments ta JOIN candidate_credentials cc ON cc.candidate_id = ta.candidate_id
          WHERE ta.tutor_id = t.id AND cc.plan_approved_at IS NULL) AS plans_waiting
     FROM users t
     WHERE t.partner_id = ${scope.partnerId} AND t.role = 'coach' AND t.status IN ('active','invited')
-    ORDER BY t.first_name NULLS LAST`).catch(() => []);
+    ORDER BY t.first_name NULLS LAST`).catch((err) => { _req.log?.error({err},"MRB list query failed"); return null; });
+  if(!list){res.status(503).json({error:"Could not load this list. Please try again."});return;}
   res.json(list.map((r: any) => ({
     id: r.id, email: r.email, firstName: r.first_name, lastName: r.last_name, status: r.status, lastLoginAt: r.last_login_at,
     learners: r.learners, plansApproved: r.plans_approved, lastPlanApproved: r.last_plan_approved, setPosts: r.set_posts,
@@ -534,7 +543,7 @@ async function handleMessage(req: Request, res: Response, previewOnly: boolean) 
   const base = sql`SELECT u.id, u.email, u.first_name AS "firstName" FROM users u WHERE u.partner_id = ${pid} AND u.status = 'active'`;
   const filter = audience === "one" ? sql`AND u.id = ${targetId} AND u.role IN ('learner','coach')`
     : audience === "all_tutors" ? sql`AND u.role = 'coach'`
-    : audience === "inactive_learners" ? sql`AND u.role = 'learner' AND (u.last_login_at IS NULL OR u.last_login_at < now() - interval '14 days')`
+    : audience === "inactive_learners" ? sql`AND u.role = 'learner' AND ${quietActivity('u')}`
     : sql`AND u.role = 'learner' AND EXISTS (SELECT 1 FROM tutor_assignments ta WHERE ta.candidate_id = u.id AND ta.tutor_id = ${targetId})`;
   const recipients = await rows<{ id: string; email: string; firstName: string | null }>(sql`${base} ${filter}`);
   const emailAvailable = alsoEmail && emailEnabled();
@@ -602,6 +611,7 @@ router.get("/mrb-admin/settings", ...adminChain, async (_req, res) => {
 });
 
 router.put("/mrb-admin/settings", ...adminChain, async (req, res) => {
+  if (req.dbUser?.role !== ROLE.SUPER_ADMIN || req.impersonatorId) { res.status(403).json({error:"Hub configuration is managed by the Synops owner."}); return; }
   await ensureTables();
   const scope = await hubScope();
   if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
