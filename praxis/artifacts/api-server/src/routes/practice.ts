@@ -1689,8 +1689,14 @@ async function coachContext(uid: string, ccId?: string): Promise<{ title?: strin
       JOIN practice_credentials pc ON pc.id = cc.credential_id WHERE cc.id = ${ccId} AND cc.candidate_id = ${uid} LIMIT 1`);
     if (!head[0]) return {};
     const refs = await rows<{ stage: string; content: string }>(sql`SELECT stage, content FROM reflection_entries WHERE candidate_credential_id = ${ccId} ORDER BY created_at`);
-    const u = await rows<{ first_name: string | null }>(sql`SELECT first_name FROM users WHERE id = ${uid} LIMIT 1`);
-    const parts = [`Name: ${u[0]?.first_name || "the candidate"}.`];
+    // The MRB coach needs the learner's practice, not their account identity.
+    // Do not retrieve or send the account first name to the AI provider for MRB.
+    // Learner-authored prose is still passed as supplied, not guaranteed anonymised.
+    const parts: string[] = [];
+    if (hubMode() !== "mrb") {
+      const u = await rows<{ first_name: string | null }>(sql`SELECT first_name FROM users WHERE id = ${uid} LIMIT 1`);
+      parts.push(`Name: ${u[0]?.first_name || "the candidate"}.`);
+    }
     const reason = head[0].justification;
     if (reason && !(hubMode() === "mrb" && reason.startsWith(MRB_OPENING_SITUATION_PREFIX))) {
       parts.push(`Why they chose this credential (their own prior-practice reason): ${reason}`);
@@ -1832,6 +1838,11 @@ router.post("/practice/coach", requireAuth, async (req, res) => {
   const uid = req.userId!;
   const { messages, candidateCredentialId, coachName, focusHint } = req.body ?? {};
   const ctx = await coachContext(uid, candidateCredentialId);
+  // The MRB web coach must be tied to the learner's own credential. A missing
+  // or foreign credential is not a fall-back to an unrestricted model call.
+  if (hubMode() === "mrb" && !ctx.title) {
+    res.status(404).json({ error: "Not found" }); return;
+  }
   const title = ctx.title ?? req.body?.credentialTitle;
   const brief = ctx.brief ?? req.body?.activityBrief;
   try {
