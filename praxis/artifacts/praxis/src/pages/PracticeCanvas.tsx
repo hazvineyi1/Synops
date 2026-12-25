@@ -161,7 +161,13 @@ export function PracticeCanvas() {
 
   const { data: me } = useGetMe();
   const { data: brand } = useBrandTheme();
-  const { guided, coachName, themeClass, audience } = demoProfile(brand?.displayName);
+  const profile = demoProfile(brand?.displayName);
+  // The MRB host must always use the explicit, optional field coach even
+  // while branding is loading or if its display name changes.
+  const guided = isMrbHub || profile.guided;
+  const coachName = isMrbHub ? 'Mutale' : profile.coachName;
+  const audience: Audience = isMrbHub ? 'leadership' : profile.audience;
+  const themeClass = profile.themeClass;
   const { data: mine = [] } = useQuery({ queryKey: ['practice-me'], queryFn: () => apiFetch<Mine[]>('/practice/me') });
   const cc = mine.find((m) => m.id === id);
   const { data: reflections = [], isSuccess: reflectionsLoaded, isFetching: reflectionsFetching } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
@@ -1285,7 +1291,7 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
   const applyDraft = (text: string) => { setLastEveDraft(text); setDraft((d) => (d.trim() === '' || d === lastEveDraft ? text : d)); };
 
   const send = async (text: string) => {
-    if (!text.trim() || loading) return;
+    if (!text.trim() || loading || (isMrbHub && !decided)) return;
     const next: ChatMsg[] = [...messages, { role: 'user', content: text.trim(), kind: 'chat' }];
     setMessages(next); setInput(''); setLoading(true);
     try {
@@ -1321,6 +1327,12 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
           <button onClick={onClose} className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Close"><X className="h-5 w-5" /></button>
         </div>
 
+        {isMrbHub && (
+          <p className="border-b border-border px-4 py-3 text-sm text-muted-foreground">
+            Mutale is an optional AI thinking partner, not an assessor. When you use it, your message and relevant saved reflections are sent to the AI provider. Do not include patient or colleague names, identifying details or confidential information. Review and edit any AI draft before saving it. You can turn Mutale off and write your own reflection instead.
+          </p>
+        )}
+
         {!decided && (
           <div className="border-b border-border bg-primary/5 p-4">
             <p className="text-sm">Want me to help you think this through, or would you rather write it yourself? You can change this anytime.</p>
@@ -1342,10 +1354,10 @@ function EveFieldModal({ ccId, stage, coachName, audience, onGuidanceChange, onC
 
         <div className="border-t border-border p-3 space-y-3">
           <div className="flex items-end gap-2">
-            <textarea value={input} onChange={(e) => setInput(e.target.value)} rows={2} autoFocus placeholder={`Answer ${coachName}...`}
+            <textarea aria-label={`Reply to ${coachName}`} value={input} onChange={(e) => setInput(e.target.value)} rows={2} autoFocus={!(isMrbHub && !decided)} disabled={isMrbHub && !decided} placeholder={`Answer ${coachName}...`}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }}
               className="flex-1 resize-none rounded-none border border-input bg-background px-3 py-2 text-sm" />
-            <Button size="sm" disabled={!input.trim() || loading} onClick={() => send(input)} className="rounded-none"><Send className="h-4 w-4" /></Button>
+            <Button aria-label={`Send to ${coachName}`} size="sm" disabled={!input.trim() || loading || (isMrbHub && !decided)} onClick={() => send(input)} className="rounded-none"><Send className="h-4 w-4" /></Button>
           </div>
 
           <div className="border border-primary/30 bg-primary/5 p-2.5 space-y-2">
