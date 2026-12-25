@@ -13,12 +13,14 @@ export function ForgotPasswordPage() {
     setBusy(true);
     setConnectionError(false);
     try {
-      await fetch(`${API}/auth/forgot-password`, {
+      const response = await fetch(`${API}/auth/forgot-password`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),
       });
-      // The server uses the same response for known and unknown addresses.
+      // Never imply delivery after a server error. Successful responses remain
+      // identical for known and unknown addresses to avoid account enumeration.
+      if (!response.ok) { setConnectionError(true); return; }
       setSent(true);
     } catch {
       // A browser connection failure says nothing about account existence.
@@ -60,7 +62,7 @@ export function ForgotPasswordPage() {
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               />
-              {connectionError && <p role="alert" className="text-sm text-red-300">Could not connect. Check your internet connection and try again.</p>}
+              {connectionError && <p role="alert" className="text-sm text-red-300">The reset request could not be completed. Please check your connection and try again. If it keeps happening, contact your programme administrator.</p>}
               <button
                 type="submit"
                 disabled={busy}

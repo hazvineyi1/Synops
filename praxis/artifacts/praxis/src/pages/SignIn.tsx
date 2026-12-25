@@ -204,7 +204,7 @@ export function SignInPage() {
           </div>
 
           {isMrbHub && (
-            <button type="button" aria-controls="password" onClick={() => setShowPassword((show) => !show)}
+            <button type="button" aria-controls="password" aria-pressed={showPassword} onClick={() => setShowPassword((show) => !show)}
               className="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-white underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
               {showPassword ? "Hide password" : "Show password"}
             </button>
@@ -230,6 +230,7 @@ export function SignInPage() {
               ) : (
                 <>
                   {otpSent && <p className="text-xs text-white/50">Code sent to {otpSent}.</p>}
+                  <label htmlFor="mfacode" className="block text-sm font-medium text-white/80">{chosen === "backup" ? "Backup code" : "6-digit verification code"}</label>
                   <input id="mfacode" inputMode="numeric" autoComplete="one-time-code" autoFocus value={code}
                     onChange={(e) => setCode(e.target.value)} placeholder={chosen === "backup" ? "Backup code" : "6-digit code"}
                     className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-white tracking-widest font-mono placeholder:text-white/40 focus:outline-none focus:ring-2"
