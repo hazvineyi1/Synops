@@ -64,7 +64,7 @@ const HUB_PRINCIPLES = [
   { k: "Practice", v: "Real work, not coursework" },
   { k: "Reflection", v: "Coached, never graded" },
   { k: "Over time", v: "Reflect whenever it suits you" },
-  { k: "Low data", v: "Works on a phone, offline too" },
+  { k: "Low data", v: "Draft reflections on your device; reconnect to sync" },
 ];
 
 const PRINCIPLES = [

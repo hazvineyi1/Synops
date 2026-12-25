@@ -16,7 +16,7 @@ import { Copy, UserPlus, Check, Send, Link2, Loader2 } from 'lucide-react';
  * /api/mrb-admin/*, which is confined to MRB's own people and data on the server.
  */
 
-type Person = { id: string; email: string; firstName: string | null; lastName: string | null; role: string; status: string; lastLoginAt: string | null; createdAt: string | null; tutors: string | null };
+type Person = { id: string; email: string; firstName: string | null; lastName: string | null; role: string; status: string; lastLoginAt: string | null; createdAt: string | null; tutors: string | null; waitingForCohort?: boolean };
 type LearnerRow = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; lastLoginAt: string | null; lastActivity: string | null; credentials: number; submitted: number; reviewed: number; plansApproved: number; reflections: number; evidence: number; tutors: string | null };
 type TutorRow = { id: string; email: string; firstName: string | null; lastName: string | null; lastLoginAt: string | null; learners: number; plansApproved: number; lastPlanApproved: string | null; setPosts: number; lastSetPost: string | null; quietLearners: number; plansWaiting: number };
 type Overview = { learners: number; tutors: number; pending: number; active7: number; inactive14: number; chosen: number; submitted: number; reviewed: number; learnersWithoutTutor: number };
@@ -172,7 +172,7 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
               <tr key={p.id} className="border-t align-top">
                 <td className="p-3"><div className="font-medium">{name(p)}</div><div className="text-xs text-muted-foreground">{p.email}</div></td>
                 <td>{p.role === 'coach' ? 'Tutor' : p.role === 'mrb_admin' ? 'Administrator' : p.role === 'mrb_programme_lead' ? 'Programme lead' : 'Learner'}</td>
-                <td><Badge variant={p.status === 'pending' ? 'default' : 'outline'}>{p.status === 'suspended' ? 'Suspended' : p.status === 'pending' ? 'Waiting for approval' : p.status === 'invited' ? 'Invited' : 'Active'}</Badge></td>
+                <td><Badge variant={p.status === 'pending' ? 'default' : 'outline'}>{p.status === 'suspended' ? 'Suspended' : p.status === 'pending' ? (p.waitingForCohort ? 'Waiting for cohort start' : 'Waiting for approval') : p.status === 'invited' ? 'Invited' : 'Active'}</Badge></td>
                 <td>{when(p.lastLoginAt)}</td>
                 <td>
                   {p.role === 'learner' ? (
@@ -183,9 +183,9 @@ function PeopleTab() { const isOwner = useSession().user?.role === 'super_admin'
                   ) : null}
                 </td>
                 <td className="text-right pr-3 space-x-1 whitespace-nowrap">
-                  {p.status === 'pending' && <Button size="sm" className="rounded-none" onClick={() => act.mutate({ id: p.id, action: 'approve' })}>Approve</Button>}
+                  {p.status === 'pending' && !p.waitingForCohort && <Button size="sm" className="rounded-none" onClick={() => act.mutate({ id: p.id, action: 'approve' })}>Approve</Button>}
                   {(p.status === 'invited') && <Button size="sm" variant="outline" className="rounded-none" onClick={() => reinvite.mutate(p)}>New invitation link</Button>}
-                  {p.status === 'suspended' && <Button size="sm" variant="outline" className="rounded-none" onClick={() => act.mutate({ id: p.id, action: 'reactivate' })}>Restore</Button>}
+                  {p.status === 'suspended' && !p.waitingForCohort && <Button size="sm" variant="outline" className="rounded-none" onClick={() => act.mutate({ id: p.id, action: 'reactivate' })}>Restore</Button>}
                   {p.status !== 'suspended' && p.role !== 'mrb_admin' && (
                     <Button size="sm" variant="outline" className="rounded-none" onClick={() => { if (window.confirm(`Remove ${name(p)} from the hub? They can no longer sign in. Their work is kept and you can restore them later.`)) remove.mutate(p.id); }}>Remove</Button>
                   )}
@@ -402,12 +402,14 @@ function JoinLinksTab() {
     <div className="space-y-4">
       <Card className="rounded-none p-4 space-y-3">
         <div className="text-sm font-medium flex items-center gap-2"><Link2 className="h-4 w-4" /> New join link</div>
-        <p className="text-sm text-muted-foreground">Share a link, for example on WhatsApp, and people sign themselves up. With approval on, they cannot see anything until you approve them on the People tab.</p>
+        <p className="text-sm text-muted-foreground">Share a link, for example on WhatsApp, and people sign themselves up. With approval on, people wait for access. For a cohort, prepare its roster first and let the assigned programme lead start it. Do not approve pilot learners individually.</p>
         <div className="flex flex-wrap gap-2 items-center">
-          <Input placeholder="Label, for example Zambia cohort 2" value={label} onChange={(e) => setLabel(e.target.value)} className="max-w-xs" />
-          <select className="border rounded-none px-2 py-2 text-sm bg-background" value={role} onChange={(e) => setRole(e.target.value)}><option value="learner">For learners</option><option value="coach">For tutors</option></select>
+          <Input aria-label="Join link name" placeholder="Label, for example Pilot cohort 2" value={label} onChange={(e) => setLabel(e.target.value)} className="max-w-xs" />
+          <select aria-label="Join link role" className="border rounded-none px-2 py-2 text-sm bg-background" value={role} onChange={(e) => setRole(e.target.value)}><option value="learner">For learners</option><option value="coach">For tutors</option></select>
           <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={approval} onChange={(e) => setApproval(e.target.checked)} /> I approve each person</label>
           <Button size="sm" className="rounded-none" disabled={create.isPending} onClick={() => create.mutate()}>Create link</Button>
+          {!approval && <p role="status" className="text-sm text-amber-700">Anyone holding this link could sign in immediately. Do not use it for a closed cohort.</p>}
+          {(create.error || patch.error) && <p role="alert" className="text-sm text-red-600">{errText(create.error || patch.error)}</p>}
         </div>
       </Card>
       <Card className="rounded-none overflow-x-auto">

@@ -350,7 +350,7 @@ export function PracticeCanvas() {
           <BodyOfWork reflections={reflections} evidence={evidence} />
 
           {/* Third-party attestation: outside corroboration, the strongest authenticity signal. */}
-          {cc && <AttestationPanel id={id} readOnly={readOnly} />}
+          {cc && !isMrbHub && <AttestationPanel id={id} readOnly={readOnly} />}
 
           {/* Connectivism: share your recognised practice, and learn from peers who worked the same credential. */}
           {cc && cc.status === 'reviewed' && <ExemplarShare id={id} />}
@@ -1136,7 +1136,7 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
   return (
     <Card className="rounded-none p-5 space-y-3">
       <h2 id="mrb-portfolio-review" tabIndex={-1} className="ed-overline text-muted-foreground scroll-mt-4">Review portfolio</h2>
-      <p className="text-sm">When you’re ready, copy your portfolio text. In MRB’s portal, paste the text and attach evidence from your device. MRB receives and reviews your submission there.</p>
+      <p className="text-sm">When you’re ready, copy your portfolio text. In MRB’s portal, paste the text and attach your evidence from your device, including witness confirmations if required. MRB receives and reviews your submission there. Do not include identifying details in Hub reflections.</p>
       <div className="text-sm space-y-1.5">
         <div className="text-xs font-medium text-muted-foreground">Before submitting, check these three MRB review criteria</div>
         <div>1. A relevant activity from your practice</div>

@@ -8,7 +8,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
 import { hubMode } from "../lib/hub";
 import { ROLE } from "../lib/roles";
-import { hashPassword, newSessionToken, cookieOptions, sessionExpiry, clientIp, SESSION_COOKIE, sha256 } from "../lib/auth";
+import { hashPassword, newSessionToken, cookieOptions, sessionExpiry, clientIp, SESSION_COOKIE, sha256, passwordProblem } from "../lib/auth";
 import { logAudit } from "../lib/audit";
 import { emailEnabled, sendSetPasswordEmail, sendEmail } from "../lib/email";
 import { CHECKIN_END_WINDOW_DAYS, CHECKIN_VERSION, CHECKIN_QUESTIONS, CHECKIN_OPTIONS, checkinPhase, parseCheckin, summariseCheckins, type Answer } from "../lib/mrbLeadershipCheckin";
@@ -199,7 +199,8 @@ router.post("/mrb-admin/join/:code", hubOnly, async (req, res) => {
   const firstName = String(req.body?.firstName ?? "").trim() || null;
   const lastName = String(req.body?.lastName ?? "").trim() || null;
   if (!email || !email.includes("@")) { res.status(400).json({ error: "Enter a valid email address." }); return; }
-  if (password.length < 8) { res.status(400).json({ error: "Choose a password of at least 8 characters." }); return; }
+  const problem = passwordProblem(password);
+  if (problem) { res.status(400).json({ error: problem }); return; }
   const existing = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
   if (existing.length) { res.status(409).json({ error: "An account with that email already exists. Please sign in instead." }); return; }
 
@@ -267,8 +268,10 @@ router.get("/mrb-admin/people", ...adminChain, async (req, res) => {
     res.status(400).json({ error: "Choose a valid role and status." });
     return;
   }
+  await ensureTables();
   const list = await rows(sql`
     SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.status, u.last_login_at, u.created_at,
+      EXISTS (SELECT 1 FROM mrb_launch_members lm JOIN mrb_launch_cohorts lc ON lc.id = lm.cohort_id WHERE lm.learner_id = u.id AND lc.started_at IS NULL) AS waiting_for_cohort,
       (SELECT string_agg(coalesce(t.first_name || ' ' || t.last_name, t.email), ', ')
          FROM tutor_assignments ta JOIN users t ON t.id = ta.tutor_id WHERE ta.candidate_id = u.id) AS tutors
     FROM users u
@@ -284,7 +287,7 @@ router.get("/mrb-admin/people", ...adminChain, async (req, res) => {
   if (!list) { res.status(503).json({ error: "Could not load People. Please try again." }); return; }
   res.json(list.map((u: any) => ({
     id: u.id, email: u.email, firstName: u.first_name, lastName: u.last_name, role: u.role,
-    status: u.status, lastLoginAt: u.last_login_at, createdAt: u.created_at, tutors: u.tutors ?? null,
+    status: u.status, lastLoginAt: u.last_login_at, createdAt: u.created_at, tutors: u.tutors ?? null, waitingForCohort: !!u.waiting_for_cohort,
   })));
 });
 
@@ -330,15 +333,28 @@ router.patch("/mrb-admin/people/:id", ...adminChain, async (req, res) => {
   // An MRB administrator cannot change another administrator. Only the platform owner can.
   if ((u.role === "mrb_admin" || u.role === "mrb_programme_lead") && req.dbUser!.role !== ROLE.SUPER_ADMIN) { res.status(403).json({ error: "Forbidden" }); return; }
   const action = String(req.body?.action ?? "");
-  if (action === "approve") {
-    if (u.status !== "pending") { res.status(409).json({ error: "That person is not waiting for approval." }); return; }
-    await db.update(usersTable).set({ status: "active" }).where(eq(usersTable.id, u.id));
+  if (action === "approve" || action === "reactivate") {
+    await ensureTables();
+    const outcome = await db.transaction(async tx => {
+      // Same user-row lock as cohort preparation, so approval cannot slip
+      // through while a pending person is being put onto a closed roster.
+      const [current] = await tx.select().from(usersTable).where(eq(usersTable.id, u.id)).for("update");
+      if (!current || (action === "approve" && current.status !== "pending") ||
+        (action === "reactivate" && current.status !== "suspended")) return "wrong-status";
+      const reserved = (await tx.execute(sql`
+        SELECT 1 FROM mrb_launch_members lm JOIN mrb_launch_cohorts lc ON lc.id=lm.cohort_id
+        WHERE lm.learner_id=${u.id} AND lc.started_at IS NULL LIMIT 1`)).rows;
+      if (reserved.length) return "reserved";
+      await tx.update(usersTable).set({ status: action === "approve" || current.passwordHash ? "active" : "invited" })
+        .where(eq(usersTable.id, u.id));
+      return "ok";
+    });
+    if (outcome === "reserved") { res.status(409).json({ error: "This learner belongs to a closed cohort. Only its assigned programme lead can start it; contact the Hub owner to change the roster." }); return; }
+    if (outcome !== "ok") { res.status(409).json({ error: "This account is not waiting for that action." }); return; }
   } else if (action === "suspend") {
     if (u.id === req.userId) { res.status(400).json({ error: "You cannot suspend yourself." }); return; }
     await db.update(usersTable).set({ status: "suspended" }).where(eq(usersTable.id, u.id));
     await db.update(authSessionsTable).set({ revokedAt: new Date() }).where(eq(authSessionsTable.userId, u.id));
-  } else if (action === "reactivate") {
-    await db.update(usersTable).set({ status: u.passwordHash ? "active" : "invited" }).where(eq(usersTable.id, u.id));
   } else if (action === "rename") {
     await db.update(usersTable).set({
       firstName: String(req.body?.firstName ?? "").trim() || null, lastName: String(req.body?.lastName ?? "").trim() || null,

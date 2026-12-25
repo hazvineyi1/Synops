@@ -6,19 +6,24 @@ export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [connectionError, setConnectionError] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    await fetch(`${API}/auth/forgot-password`, {
+    setConnectionError(false);
+    try {
+      await fetch(`${API}/auth/forgot-password`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),
-    }).catch(() => {});
-    // Always show the same confirmation, even on a network error or an unknown address.
-    // Anything else turns this form into an account-enumeration oracle.
-    setSent(true);
-    setBusy(false);
+      });
+      // The server uses the same response for known and unknown addresses.
+      setSent(true);
+    } catch {
+      // A browser connection failure says nothing about account existence.
+      setConnectionError(true);
+    } finally { setBusy(false); }
   };
 
   return (
@@ -44,7 +49,9 @@ export function ForgotPasswordPage() {
               Enter your email and we will send you a link to set a new password.
             </p>
             <form onSubmit={onSubmit} className="space-y-4">
+              <label htmlFor="reset-email" className="block text-sm text-slate-300">Email</label>
               <input
+                id="reset-email"
                 type="email"
                 required
                 autoComplete="email"
@@ -53,6 +60,7 @@ export function ForgotPasswordPage() {
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               />
+              {connectionError && <p role="alert" className="text-sm text-red-300">Could not connect. Check your internet connection and try again.</p>}
               <button
                 type="submit"
                 disabled={busy}

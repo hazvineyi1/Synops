@@ -141,3 +141,28 @@ describe("MRB evidence stays in the official portal", () => {
     expect(await (await call(collection, "learner")).json()).toEqual([{ id: "standard-text-evidence", kind: "text" }]);
   });
 });
+
+
+describe("MRB witness evidence stays in the official portal", () => {
+  it.each(["GET", "POST"])("rejects legacy public witness %s without loading data", async (method) => {
+    const r = await call("/practice/attest/fixture-old-token", undefined, method);
+    expect(r.status).toBe(410);
+    expect(r.headers.get("cache-control")).toContain("no-store");
+    expect(stub.execute).not.toHaveBeenCalled();
+  });
+  it.each(["GET", "POST"])("blocks MRB witness %s before loading any candidate data", async (method) => {
+    expect((await call("/practice/me/credentials/fixture/attestations", "learner", method)).status).toBe(410);
+    expect(stub.execute).not.toHaveBeenCalled();
+  });
+  it("does not expose or delete old witness data through the retired direct link", async () => {
+    expect((await call("/practice/me/attestations/fixture", "learner", "DELETE")).status).toBe(410);
+    expect(stub.execute).not.toHaveBeenCalled();
+  });
+  it("preserves ordinary Praxis witness-link functionality", async () => {
+    delete process.env.HUB_MODE;
+    stub.execute.mockResolvedValueOnce({rows:[{status:"pending",prompt:"Fictional test"}]});
+    const r=await call("/practice/attest/fixture-public-token");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({status:"pending",prompt:"Fictional test"});
+  });
+});

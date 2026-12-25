@@ -629,40 +629,34 @@ router.post("/auth/reset-password", async (req, res) => {
     return;
   }
 
-  const [row] = await db
-    .select()
-    .from(passwordResetsTable)
-    .where(
-      and(
-        eq(passwordResetsTable.tokenHash, sha256(token)),
-        isNull(passwordResetsTable.usedAt),
-        gt(passwordResetsTable.expiresAt, new Date()),
-      ),
-    )
-    .limit(1);
-
-  if (!row) {
-    res.status(400).json({ error: "This reset link is invalid or has expired." });
-    return;
-  }
-
-  await db
-    .update(usersTable)
-    .set({ passwordHash: hashPassword(password), status: "active" })
-    .where(eq(usersTable.id, row.userId));
-
-  await db
-    .update(passwordResetsTable)
-    .set({ usedAt: new Date() })
-    .where(eq(passwordResetsTable.id, row.id));
-
-  await db
-    .update(authSessionsTable)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(authSessionsTable.userId, row.userId), isNull(authSessionsTable.revokedAt)));
+  // Resolve the target without consuming anything, then serialize by user. The
+  // second token lookup under that lock makes a reset single-use even with
+  // simultaneous requests or several issued links for the same account.
+  const condition = and(eq(passwordResetsTable.tokenHash, sha256(token)),
+    isNull(passwordResetsTable.usedAt), gt(passwordResetsTable.expiresAt, new Date()));
+  const [candidate] = await db.select().from(passwordResetsTable).where(condition).limit(1);
+  if (!candidate) { res.status(400).json({ error: "This reset link is invalid or has expired." }); return; }
+  const changed = await db.transaction(async tx => {
+    const [target] = await tx.select().from(usersTable).where(eq(usersTable.id, candidate.userId)).for("update");
+    if (!target || target.deletedAt || target.archivedAt) return null;
+    const [row] = await tx.select().from(passwordResetsTable).where(and(
+      eq(passwordResetsTable.id, candidate.id), isNull(passwordResetsTable.usedAt),
+      gt(passwordResetsTable.expiresAt, new Date()))).for("update");
+    if (!row) return null;
+    // Password recovery is not approval or reactivation.
+    const nextStatus = target.status === "invited" ? "active" : target.status;
+    await tx.update(usersTable).set({ passwordHash: hashPassword(password), status: nextStatus })
+      .where(eq(usersTable.id, row.userId));
+    await tx.update(passwordResetsTable).set({ usedAt: new Date() })
+      .where(and(eq(passwordResetsTable.userId, row.userId), isNull(passwordResetsTable.usedAt)));
+    await tx.update(authSessionsTable).set({ revokedAt: new Date() })
+      .where(and(eq(authSessionsTable.userId, row.userId), isNull(authSessionsTable.revokedAt)));
+    return { canSignIn: nextStatus === "active" };
+  });
+  if (!changed) { res.status(400).json({ error: "This reset link is invalid or has expired." }); return; }
 
   res.clearCookie(SESSION_COOKIE, { path: "/", sameSite: "lax" });
-  res.json({ ok: true, message: "Password updated. You can now sign in." });
+  res.json({ ok: true, canSignIn: changed.canSignIn, message: changed.canSignIn ? "Password updated. You can now sign in." : "Password updated. Your account still needs approval or reactivation." });
 });
 
 /** POST /auth/change-password, for a signed-in user. */

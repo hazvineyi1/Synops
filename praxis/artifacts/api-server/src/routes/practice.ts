@@ -617,6 +617,7 @@ router.post("/practice/me/credentials/:id/reflections/expectation-outcome", requ
 // The candidate creates a request and shares the link with a real witness themselves (WhatsApp,
 // email, in person). We do not send anything on the candidate's behalf.
 router.get("/practice/me/credentials/:id/attestations", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.setHeader("Cache-Control", "private, no-store"); res.status(410).json({ error: "Witness confirmations belong in the official MRB portal." }); return; }
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
@@ -625,6 +626,7 @@ router.get("/practice/me/credentials/:id/attestations", requireAuth, async (req,
 });
 
 router.post("/practice/me/credentials/:id/attestations", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.setHeader("Cache-Control", "private, no-store"); res.status(410).json({ error: "Witness confirmations belong in the official MRB portal." }); return; }
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
   if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
@@ -640,6 +642,7 @@ router.post("/practice/me/credentials/:id/attestations", requireAuth, async (req
 });
 
 router.delete("/practice/me/attestations/:aid", requireAuth, async (req, res) => {
+  if (hubMode() === "mrb") { res.setHeader("Cache-Control", "private, no-store"); res.status(410).json({ error: "Witness confirmations belong in the official MRB portal." }); return; }
   const uid = req.userId!;
   const own = await rows(sql`
     SELECT a.id FROM attestations a JOIN candidate_credentials cc ON cc.id = a.candidate_credential_id
@@ -712,6 +715,7 @@ router.get("/practice/verify/:publicId/assertion", async (req, res) => {
 
 // PUBLIC (no auth): the witness opens their magic link and sees only who is asking, and for what.
 router.get("/practice/attest/:token", async (req, res) => {
+  if (hubMode() === "mrb") { res.setHeader("Cache-Control", "private, no-store"); res.status(410).json({ error: "Witness confirmations belong in the official MRB portal." }); return; }
   const found = await rows(sql`
     SELECT a.relationship, a.prompt, a.status, a.response_name, a.response_role, a.response_comment, a.responded_at,
       pc.title AS credential_title, u.first_name AS candidate_first_name
@@ -726,6 +730,7 @@ router.get("/practice/attest/:token", async (req, res) => {
 
 // PUBLIC (no auth): the witness confirms or declines. One response only.
 router.post("/practice/attest/:token", async (req, res) => {
+  if (hubMode() === "mrb") { res.setHeader("Cache-Control", "private, no-store"); res.status(410).json({ error: "Witness confirmations belong in the official MRB portal." }); return; }
   const found = await rows<{ id: string; status: string }>(sql`SELECT id, status FROM attestations WHERE token = ${req.params.token} LIMIT 1`);
   if (!found[0]) { res.status(404).json({ error: "This attestation link is not valid." }); return; }
   if (found[0].status !== "pending") { res.status(409).json({ error: "This attestation has already been answered." }); return; }

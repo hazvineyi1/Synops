@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
+import { isMrbHub } from '@/lib/hub';
 import { CheckCircle2, XCircle, Loader2, ShieldCheck } from 'lucide-react';
 
 /**
@@ -15,7 +16,12 @@ type Att = {
 
 const REL: Record<string, string> = { manager: 'their manager', peer: 'a colleague', report: 'someone they lead', other: 'a witness' };
 
-export function AttestPage({ params }: { params?: { token?: string } }) {
+export function AttestPage(props: { params?: { token?: string } }) {
+  if (isMrbHub) return <main className="mx-auto max-w-lg p-8"><h1 className="text-xl font-semibold">This witness link is no longer available</h1><p className="mt-3">Witness confirmations are handled in MRB’s official portal. Please contact the person who shared this link.</p></main>;
+  return <StandardAttestPage {...props} />;
+}
+
+function StandardAttestPage({ params }: { params?: { token?: string } }) {
   const token = params?.token ?? '';
   const [data, setData] = useState<Att | null>(null);
   const [error, setError] = useState<string | null>(null);

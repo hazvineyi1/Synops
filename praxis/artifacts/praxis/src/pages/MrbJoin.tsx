@@ -16,6 +16,7 @@ export function MrbJoin({ params }: { params: { code: string } }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     apiFetch<JoinInfo>(`/mrb-admin/join/${code}`).then(setInfo).catch((e) => setLoadError(e instanceof Error ? e.message : "This link is not valid."));
@@ -24,7 +25,7 @@ export function MrbJoin({ params }: { params: { code: string } }) {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (form.password.length < 8) { setError("Choose a password of at least 8 characters."); return; }
+    if (form.password.length < 10) { setError("Choose a password of at least 10 characters."); return; }
     if (form.password !== form.confirm) { setError("The two passwords do not match."); return; }
     setBusy(true);
     try {
@@ -47,7 +48,7 @@ export function MrbJoin({ params }: { params: { code: string } }) {
   );
 
   if (loadError) return shell(<><h1 className="text-lg font-semibold text-slate-900">Link not valid</h1><p className="mt-2 text-sm text-slate-600">{loadError}</p><a href="/sign-in" className="mt-4 inline-block text-sm font-medium underline">Go to sign in</a></>);
-  if (waiting) return shell(<><h1 className="text-lg font-semibold text-slate-900">Thank you</h1><p className="mt-2 text-sm text-slate-600">Your sign-up has been received. An MRB administrator will approve it, and then you can sign in with the email and password you just chose.</p></>);
+  if (waiting) return shell(<><h1 className="text-lg font-semibold text-slate-900">Thank you</h1><p className="mt-2 text-sm text-slate-600">Your sign-up has been received. Wait for confirmation that access is open, then sign in with the email and password you just chose.</p></>);
 
   const input = "h-10 w-full rounded-md border border-slate-300 px-3 text-sm";
   return shell(
@@ -57,13 +58,14 @@ export function MrbJoin({ params }: { params: { code: string } }) {
       <p className="text-sm text-slate-600 mt-1">{info?.role === "coach" ? "Sign up as a tutor." : "Sign up as a learner."}{info?.requiresApproval ? " An administrator approves each sign-up." : ""}</p>
       <form onSubmit={onSubmit} className="mt-4 space-y-3">
         <div className="grid grid-cols-2 gap-3">
-          <input className={input} placeholder="First name" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
-          <input className={input} placeholder="Last name" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
+          <input aria-label="First name" autoComplete="given-name" className={input} placeholder="First name" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
+          <input aria-label="Last name" autoComplete="family-name" className={input} placeholder="Last name" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
         </div>
-        <input className={input} type="email" required placeholder="Email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        <input className={input} type="password" required placeholder="Create a password (at least 8 characters)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-        <input className={input} type="password" required placeholder="Confirm password" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} />
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        <input aria-label="Email address" autoComplete="email" className={input} type="email" required placeholder="Email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+        <input aria-label="Create a password" autoComplete="new-password" minLength={10} maxLength={200} className={input} type={visible ? "text" : "password"} required placeholder="Create a password (at least 10 characters)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        <input aria-label="Confirm password" autoComplete="new-password" minLength={10} maxLength={200} className={input} type={visible ? "text" : "password"} required placeholder="Confirm password" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} />
+        <button type="button" aria-pressed={visible} onClick={() => setVisible(!visible)} className="text-sm text-slate-700 underline">{visible ? "Hide passwords" : "Show passwords"}</button>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button type="submit" disabled={busy || !info} className="h-10 w-full rounded-md bg-[#353535] text-sm font-semibold text-white disabled:opacity-60">{busy ? "Signing up…" : "Sign up"}</button>
       </form>
       <p className="mt-4 text-center text-xs text-slate-500">Already have an account? <a href="/sign-in" className="font-medium underline">Sign in</a></p>
