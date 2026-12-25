@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import { isMrbHub } from '@/lib/hub';
 import { Button } from '@/components/ui/button';
 import { Loader2, Sparkles, Lightbulb, HelpCircle, Check, ArrowRight } from 'lucide-react';
 
@@ -113,6 +114,12 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
       <p className="text-sm text-muted-foreground -mt-2">
         You do not need to know any theory in advance. Describe what you are trying to understand, and {cn} will help you find and test ideas that might explain it. The thinking stays yours.
       </p>
+
+      {isMrbHub && (
+        <p className="text-sm text-muted-foreground">
+          Optional AI help: asking Mutale to sharpen questions, suggest explanations or test a lens sends relevant saved reflections and your request to the AI provider. Do not include names, identifying details or confidential information. You can skip AI suggestions and write your own analysis below.
+        </p>
+      )}
 
       {err && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
 
