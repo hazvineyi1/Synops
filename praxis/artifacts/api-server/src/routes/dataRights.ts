@@ -17,6 +17,9 @@ import {
 import { eq } from "drizzle-orm";
 import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
 import { logAudit } from "../lib/audit";
+import { hubMode } from "../lib/hub";
+import { mrbSelfExport } from "../lib/mrbSelfExport";
+import { ensureCheckinTables } from "./mrbAdmin";
 
 const router = Router();
 
@@ -38,6 +41,35 @@ async function safe<T>(label: string, fn: () => Promise<T>): Promise<T | { error
 router.get("/me/data-export", requireAuth, async (req, res) => {
   const userId = req.userId!;
   const u = req.dbUser!;
+
+  if (hubMode() === "mrb") {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Pragma", "no-cache");
+    if (req.method !== "GET" || Object.keys(req.query).length) {
+      res.status(400).json({ error: "Only your own Hub records can be downloaded." });
+      return;
+    }
+    if (req.impersonatorId || !req.sessionId || u.status !== "active" || u.archivedAt || u.deletedAt) {
+      res.status(403).json({ error: "Sign into your own active account to download your Hub records." });
+      return;
+    }
+    try {
+      // The check-in subsystem is lazy-initialised even for an empty account.
+      // Initialise its normal schema so a new learner is not excluded.
+      await ensureCheckinTables();
+      const records = await mrbSelfExport(userId, req.sessionId);
+      if (!records) {
+        res.status(403).json({ error: "Sign into your own active Hub account to download your records." });
+        return;
+      }
+      res.setHeader("Content-Disposition", 'attachment; filename="mrb-hub-records.json"');
+      res.json(records);
+    } catch {
+      req.log?.error("MRB self-export failed");
+      res.status(503).json({ error: "Your Hub records could not be prepared. Please try again shortly or contact Hub support." });
+    }
+    return;
+  }
 
   const profile = {
     id: u.id,

@@ -37,6 +37,8 @@ export function programmeLeadMayCall(path: string, method: string): boolean {
 export function hubAdminMayCall(role: string, path: string, method = "GET"): boolean {
   if (role === ROLE.MRB_PROGRAMME_LEAD) return programmeLeadMayCall(path, method);
   if (!GUARDED_ROLES.has(role)) return true;
+  // Self-only download; no other account or data-rights administration route.
+  if (method.toUpperCase() === "GET" && /^\/me\/data-export\/?$/i.test(path)) return true;
   return HUB_ADMIN_ALLOWED.has(firstSegment(path));
 }
 

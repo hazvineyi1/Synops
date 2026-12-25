@@ -795,7 +795,7 @@ router.post("/mrb-admin/cohort-start/:id", hubOnly, requireAuth, async (req, res
 // Optional programme evaluation: independent of the cohort start action and all credentials.
 // Enable separately, with the owner choosing the end check-in date before opening the roster.
 let checkinDdl: Promise<void> | null = null;
-async function ensureCheckinTables() {
+export async function ensureCheckinTables() {
   await ensureTables();
   checkinDdl ??= (async () => {
     await db.execute(sql`CREATE TABLE IF NOT EXISTS mrb_checkin_settings (

@@ -11,6 +11,17 @@ describe("hubAdminMayCall", () => {
       expect(hubAdminMayCall(role, "/auth/me")).toBe(true);
     }
   });
+  it("allows only the exact GET self-download for MRB administrators and owners", () => {
+    for (const role of ["super_admin", "mrb_admin"]) {
+      expect(hubAdminMayCall(role, "/me/data-export", "GET")).toBe(true);
+      expect(hubAdminMayCall(role, "/me/data-export/other", "GET")).toBe(false);
+      expect(hubAdminMayCall(role, "/me/data-export", "POST")).toBe(false);
+      expect(hubAdminMayCall(role, "/me/deletion-request", "POST")).toBe(false);
+      expect(hubAdminMayCall(role, "/admin/deletion-requests", "GET")).toBe(false);
+      expect(mrbOwnerMfaMayCall({role, mfaEnabled:false}, "/me/data-export", "GET")).toBe(false);
+      expect(mrbOwnerMfaMayCall({role, mfaEnabled:true}, "/me/data-export", "GET")).toBe(true);
+    }
+  });
   it("blocks both admin roles from the platform and other apps", () => {
     for (const role of ["super_admin", "mrb_admin"]) {
       for (const path of ["/platform/seed-mrb-hub", "/partners", "/organisations/x/members", "/courses", "/admin/partners", "/users", "/funder/summary", "/classes/x/join-link", "/enrol/abc"]) {
