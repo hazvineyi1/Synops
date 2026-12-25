@@ -32,7 +32,9 @@ export function SignInPage() {
   const { signIn, demoSignIn } = useSession();
   const { data: hostBrand } = usePublicBrandByHost();
   const search = useSearch();
-  const slug = new URLSearchParams(search).get("p");
+  const params = new URLSearchParams(search);
+  const slug = params.get("p");
+  const landing = isMrbHub ? (params.get("cohortStart") === "1" ? "/cohort-start" : "/") : "/dashboard";
   const [pBrand, setPBrand] = useState<PBrand | null>(null);
   useEffect(() => { if (slug) apiFetch<{ brand: PBrand | null }>(`/p/${slug}`).then((d) => setPBrand(d.brand)).catch(() => {}); }, [slug]);
 
@@ -99,7 +101,7 @@ export function SignInPage() {
           setBusy(false);
           return;
         }
-        setLocation(isMrbHub ? "/" : "/dashboard");
+        setLocation(landing);
         return;
       }
 
@@ -107,7 +109,7 @@ export function SignInPage() {
       const method = chosen === "totp" ? "" : chosen; // totp uses the default code path
       const result = await signIn(email, password, { method, code: code.trim() });
       if (result.mfaRequired) { setBusy(false); return; }
-      setLocation(isMrbHub ? "/" : "/dashboard");
+      setLocation(landing);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign in failed.");
       setBusy(false);
@@ -142,7 +144,7 @@ export function SignInPage() {
       if (!res.ok) throw new Error(body.error ?? "Could not start the passkey.");
       const assertion = await startAuthentication({ optionsJSON: body.options });
       const result = await signIn(email, password, { method: "passkey", assertion });
-      if (!result.mfaRequired) setLocation(isMrbHub ? "/" : "/dashboard");
+      if (!result.mfaRequired) setLocation(landing);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Passkey sign-in failed.");
     } finally { setMfaBusy(false); }

@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
@@ -502,7 +503,10 @@ export function MrbAdmin() {
         <div className="ed-overline text-muted-foreground">The Manchester Review Board</div>
         <h1 className="text-2xl font-semibold">Hub administration</h1>
       </div>
-      {user?.role === 'super_admin' && <ViewAsPanel />}
+      {user?.role === 'super_admin' && <>
+        <Link to="/cohort-start" className="text-sm underline">Prepare a cohort</Link>
+        <ViewAsPanel />
+      </>}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="overview">Overview</TabsTrigger>

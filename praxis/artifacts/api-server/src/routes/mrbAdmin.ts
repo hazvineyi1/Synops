@@ -5,7 +5,7 @@ import {
   passwordResetsTable, authSessionsTable, loginEventsTable,
 } from "@workspace/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { requireAuth } from "../middlewares/requireAuth";
+import { requireAuth, requireSuperAdmin } from "../middlewares/requireAuth";
 import { hubMode } from "../lib/hub";
 import { ROLE } from "../lib/roles";
 import { hashPassword, newSessionToken, cookieOptions, sessionExpiry, clientIp, SESSION_COOKIE, sha256 } from "../lib/auth";
@@ -54,6 +54,19 @@ function ensureTables(): Promise<void> {
         uses integer NOT NULL DEFAULT 0,
         created_by text,
         created_at timestamp NOT NULL DEFAULT now())`,
+      sql`CREATE TABLE IF NOT EXISTS mrb_launch_cohorts (
+        id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        partner_id text NOT NULL,
+        label text NOT NULL,
+        lead_id text NOT NULL REFERENCES users(id),
+        created_by text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        started_by text,
+        started_at timestamptz,
+        UNIQUE (partner_id, label))`,
+      sql`CREATE TABLE IF NOT EXISTS mrb_launch_members (
+        cohort_id text NOT NULL REFERENCES mrb_launch_cohorts(id),
+        learner_id text PRIMARY KEY REFERENCES users(id))`,
       sql`CREATE TABLE IF NOT EXISTS hub_messages (
         id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
         partner_id text NOT NULL,
@@ -636,6 +649,130 @@ router.patch("/mrb-admin/join-links/:code", ...adminChain, async (req, res) => {
   await db.execute(sql`UPDATE hub_join_links SET active = ${active}, requires_approval = ${requiresApproval} WHERE code = ${l.code}`);
   await logAudit(req, "mrb.join_link_update", "join_link", l.code, { active, requiresApproval });
   res.json({ ok: true, active, requiresApproval });
+});
+
+/** Prepared rosters are explicit. A launch grant is not an MRB admin role. */
+router.get("/mrb-admin/cohort-start", hubOnly, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const scope = await hubScope();
+  if (!scope || req.impersonatorId) { res.status(403).json({ error: "Cohort start is not available to this session." }); return; }
+  const owner = req.dbUser?.role === ROLE.SUPER_ADMIN;
+  if (!owner && (req.dbUser?.role !== ROLE.LEARNER || req.dbUser?.partnerId !== scope.partnerId || req.dbUser.status !== "active")) {
+    res.status(403).json({ error: "Cohort start is not available to this account." }); return;
+  }
+  await ensureTables();
+  const cohorts = await rows(sql`
+    SELECT c.id, c.label, c.started_at AS "startedAt", count(m.learner_id)::int AS "learnerCount"
+    FROM mrb_launch_cohorts c JOIN mrb_launch_members m ON m.cohort_id = c.id
+    WHERE c.partner_id = ${scope.partnerId} AND (${owner} OR c.lead_id = ${req.userId})
+    GROUP BY c.id ORDER BY c.created_at DESC`);
+  res.json({ owner, cohorts });
+});
+
+router.post("/mrb-admin/cohort-start", hubOnly, requireAuth, requireSuperAdmin, async (req, res) => {
+  if (req.impersonatorId) { res.status(403).json({ error: "Return to your owner account first." }); return; }
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  const label = typeof req.body?.label === "string" ? req.body.label.trim() : "";
+  const leadEmail = typeof req.body?.leadEmail === "string" ? req.body.leadEmail.trim().toLowerCase() : "";
+  const emails: string[] = Array.isArray(req.body?.emails) && req.body.emails.every((v: unknown) => typeof v === "string")
+    ? Array.from(new Set<string>(req.body.emails.map((v: string) => v.trim().toLowerCase()).filter(Boolean))) : [];
+  if (!label || label.length > 120 || !leadEmail || emails.length < 1 || emails.length > 200 || emails.includes(leadEmail)) {
+    res.status(400).json({ error: "Enter a cohort name, a separate lead account, and 1 to 200 learner emails." }); return;
+  }
+  await ensureTables();
+  try {
+    const created = await db.transaction(async (tx) => {
+      const [lead] = (await tx.execute<{ id: string }>(sql`
+        SELECT id FROM users WHERE partner_id = ${scope.partnerId} AND email = ${leadEmail}
+          AND role = 'learner' AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL
+          AND password_hash IS NOT NULL FOR UPDATE`)).rows;
+      if (!lead) return null;
+      const pending = (await tx.execute<{ id: string }>(sql`
+        SELECT u.id FROM users u
+        WHERE u.partner_id = ${scope.partnerId} AND u.email IN (${sql.join(emails.map(email => sql`${email}`), sql`, `)})
+          AND u.role = 'learner' AND u.status = 'pending' AND u.password_hash IS NOT NULL
+          AND u.deleted_at IS NULL AND u.archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id = u.id)
+          AND NOT EXISTS (SELECT 1 FROM mrb_launch_members m WHERE m.learner_id = u.id)
+        ORDER BY u.id FOR UPDATE`)).rows;
+      if (pending.length !== emails.length) return null;
+      const [cohort] = (await tx.execute<{ id: string }>(sql`
+        INSERT INTO mrb_launch_cohorts (partner_id, label, lead_id, created_by)
+        VALUES (${scope.partnerId}, ${label}, ${lead.id}, ${req.userId}) RETURNING id`)).rows;
+      await tx.execute(sql`
+        INSERT INTO mrb_launch_members (cohort_id, learner_id)
+        VALUES ${sql.join(pending.map(member => sql`(${cohort.id}, ${member.id})`), sql`, `)}`);
+      return cohort;
+    });
+    if (!created) { res.status(409).json({ error: "The lead needs a separate active Hub account, and every learner must be awaiting approval and not already on another roster." }); return; }
+    await logAudit(req, "mrb.cohort_prepared", "mrb_cohort", created.id, { count: emails.length });
+    res.status(201).json({ id: created.id });
+  } catch (err) {
+    req.log?.error({ err }, "MRB cohort preparation failed");
+    res.status(409).json({ error: "The roster could not be saved. Check for a duplicate cohort or a learner already on a roster." });
+  }
+});
+
+router.delete("/mrb-admin/cohort-start/:id", hubOnly, requireAuth, requireSuperAdmin, async (req, res) => {
+  if (req.impersonatorId) { res.status(403).json({ error: "Return to your owner account first." }); return; }
+  const scope = await hubScope();
+  if (!scope) { res.status(503).json({ error: "The hub has not been set up yet." }); return; }
+  await ensureTables();
+  const removed = await db.transaction(async (tx) => {
+    const [cohort] = (await tx.execute<{ id: string }>(sql`
+      SELECT id FROM mrb_launch_cohorts
+      WHERE id = ${req.params.id} AND partner_id = ${scope.partnerId} AND started_at IS NULL FOR UPDATE`)).rows;
+    if (!cohort) return false;
+    await tx.execute(sql`DELETE FROM mrb_launch_members WHERE cohort_id = ${cohort.id}`);
+    await tx.execute(sql`DELETE FROM mrb_launch_cohorts WHERE id = ${cohort.id}`);
+    return true;
+  });
+  if (!removed) { res.status(409).json({ error: "Only a cohort that has not started can be removed." }); return; }
+  await logAudit(req, "mrb.cohort_roster_removed", "mrb_cohort", req.params.id, {});
+  res.json({ ok: true });
+});
+
+router.post("/mrb-admin/cohort-start/:id", hubOnly, requireAuth, async (req, res) => {
+  const scope = await hubScope();
+  if (!scope || req.impersonatorId || req.dbUser?.role !== ROLE.LEARNER || req.dbUser.partnerId !== scope.partnerId || req.dbUser.status !== "active") {
+    res.status(403).json({ error: "Only the assigned cohort lead can start this cohort." }); return;
+  }
+  await ensureTables();
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [cohort] = (await tx.execute<{ id: string; started_at: Date | null }>(sql`
+        SELECT id, started_at FROM mrb_launch_cohorts
+        WHERE id = ${req.params.id} AND partner_id = ${scope.partnerId} AND lead_id = ${req.userId}
+        FOR UPDATE`)).rows;
+      if (!cohort) return { kind: "not-found" as const };
+      if (cohort.started_at) return { kind: "already-started" as const, startedAt: cohort.started_at };
+      const learners = (await tx.execute<{ id: string; eligible: boolean }>(sql`
+        SELECT u.id, (u.role = 'learner' AND u.status = 'pending' AND u.partner_id = ${scope.partnerId}
+          AND u.password_hash IS NOT NULL AND u.deleted_at IS NULL AND u.archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id = u.id)) AS eligible
+        FROM mrb_launch_members m JOIN users u ON u.id = m.learner_id
+        WHERE m.cohort_id = ${cohort.id} ORDER BY u.id FOR UPDATE OF u`)).rows;
+      if (!learners.length || learners.some(u => !u.eligible)) return { kind: "roster-changed" as const };
+      const activated = (await tx.execute<{ id: string }>(sql`
+        UPDATE users SET status = 'active'
+        WHERE partner_id = ${scope.partnerId} AND role = 'learner' AND status = 'pending'
+          AND id IN (SELECT learner_id FROM mrb_launch_members WHERE cohort_id = ${cohort.id})
+        RETURNING id`)).rows;
+      if (activated.length !== learners.length) throw new Error("Cohort roster changed during start");
+      const [started] = (await tx.execute<{ started_at: Date }>(sql`
+        UPDATE mrb_launch_cohorts SET started_at = now(), started_by = ${req.userId}
+        WHERE id = ${cohort.id} RETURNING started_at`)).rows;
+      return { kind: "started" as const, startedAt: started.started_at, count: activated.length };
+    });
+    if (result.kind === "not-found") { res.status(404).json({ error: "No assigned cohort was found." }); return; }
+    if (result.kind === "roster-changed") { res.status(409).json({ error: "The roster has changed. Ask the Hub owner to review it. No one was activated." }); return; }
+    if (result.kind === "started") await logAudit(req, "mrb.cohort_started", "mrb_cohort", req.params.id, { count: result.count });
+    res.json({ startedAt: result.startedAt });
+  } catch (err) {
+    req.log?.error({ err }, "MRB cohort start failed");
+    res.status(503).json({ error: "We couldn't confirm the cohort start. Refresh to check its status." });
+  }
 });
 
 export default router;

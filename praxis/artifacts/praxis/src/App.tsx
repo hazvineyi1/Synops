@@ -112,6 +112,7 @@ import { PracticeCredentialEdit } from '@/pages/PracticeCredentialEdit';
 import { PracticeFramework } from '@/pages/PracticeFramework';
 import { PracticeTutoring } from '@/pages/PracticeTutoring';
 import { MrbAdmin } from '@/pages/MrbAdmin';
+import { MrbCohortStart } from '@/pages/MrbCohortStart';
 import { MrbJoin } from '@/pages/MrbJoin';
 
 // Layout
@@ -258,7 +259,7 @@ function FocusRoute({
     <Route path={path}>
       {(params) => {
         if (loading) return <SessionGate />;
-        if (!isSignedIn) return <Redirect to="/sign-in" />;
+        if (!isSignedIn) return <Redirect to={path === "/cohort-start" && isMrbHub ? "/sign-in?cohortStart=1" : "/sign-in"} />;
         if (user?.mustChangePassword) return <ForcePasswordChange />;
         if (user?.consentRequired) return <ConsentGate />;
         return <Component params={params} />;
@@ -335,6 +336,7 @@ function Routes() {
         <PublicRoute path="/demos/pej-evd-02" component={DemoPEJ2} />
 
         {/* App layout routes */}
+        {isMrbHub && <FocusRoute path="/cohort-start" component={MrbCohortStart} />}
         <ProtectedRoute path="/mrb-admin" component={MrbAdminGate} />
         <ProtectedRoute path="/dashboard" component={DashboardGate} />
         <ProtectedRoute path="/privacy/data" component={DataPrivacy} />
