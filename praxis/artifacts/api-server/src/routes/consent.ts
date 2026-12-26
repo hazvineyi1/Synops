@@ -41,7 +41,7 @@ router.post("/consent", requireAuth, async (req, res) => {
   const userId = req.userId!;
   const version = currentPrivacyPolicyVersion();
   if (hubMode() === "mrb") {
-    if (!privacyNoticeAvailable()) {res.status(503).json({error:"The MRB privacy notice is not yet approved."});return;}
+    if (!privacyNoticeAvailable()) {res.status(503).json({error:"The Hub privacy notice is not yet approved."});return;}
     if (req.body?.policyVersion !== version) {res.status(409).json({error:"The privacy notice has changed. Reload and read the new version."});return;}
   }
 

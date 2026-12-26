@@ -16,8 +16,8 @@ function MrbPrivacy() {
   },[]);
   return <main className="min-h-screen bg-background px-6 py-12">
     <article className="max-w-[820px] mx-auto space-y-6">
-      <h1 className="font-serif text-4xl text-primary">{result?.notice?.title ?? "MRB Practice Hub privacy notice"}</h1>
-      {error ? <p role="alert">The privacy notice could not be loaded. Please try again later.</p> : !result ? <p role="status">Loading privacy notice…</p> : !result.available || !result.notice ? <p>The MRB privacy notice is being finalised. It will be available before participant access opens.</p> : <>
+      <h1 className="font-serif text-4xl text-primary">{result?.notice?.title ?? "Hub by Synops Consulting privacy notice"}</h1>
+      {error ? <p role="alert">The privacy notice could not be loaded. Please try again later.</p> : !result ? <p role="status">Loading privacy notice…</p> : !result.available || !result.notice ? <p>The Hub privacy notice is being finalised. It will be available before participant access opens.</p> : <>
         <p className="text-sm text-muted-foreground">Last updated: {result.notice.updated}</p>
         {result.notice.sections.map((s,i)=><section key={i} className="space-y-3">
           <h2 className="font-serif text-2xl text-primary">{s.heading}</h2>

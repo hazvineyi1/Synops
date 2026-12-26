@@ -46,7 +46,7 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
       return;
     }
     if (row && consentRequired(row.consentVersion) && !mrbConsentExempt(req.path, req.method)) {
-      res.status(403).json({error:"Read and acknowledge the current MRB privacy notice to continue.",code:"MRB_PRIVACY_ACKNOWLEDGEMENT_REQUIRED"});
+      res.status(403).json({error:"Read and acknowledge the current Hub privacy notice to continue.",code:"MRB_PRIVACY_ACKNOWLEDGEMENT_REQUIRED"});
       return;
     }
     next();

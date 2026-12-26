@@ -25,7 +25,7 @@ export function ConsentGate() {
       <main className="fixed inset-0 z-50 flex items-center justify-center bg-background p-4">
         <div className="w-full max-w-lg rounded-xl border border-border bg-card p-8 shadow-lg">
           <h1 className="mb-4 font-serif text-2xl font-bold">{isMrbHub ? "Privacy acknowledgement required" : "Privacy acceptance required"}</h1>
-          <p className="mb-6 text-sm text-muted-foreground">{isMrbHub ? "Only this account holder can acknowledge the current MRB privacy notice. Return to your account to continue." : "This person has not accepted the current privacy policy. Only they can accept it. Return to your account to continue."}</p>
+          <p className="mb-6 text-sm text-muted-foreground">{isMrbHub ? "Only this account holder can acknowledge the current Hub privacy notice. Return to your account to continue." : "This person has not accepted the current privacy policy. Only they can accept it. Return to your account to continue."}</p>
           <Button type="button" onClick={() => void stopImpersonating()}>Return to my account</Button>
         </div>
       </main>
@@ -35,8 +35,8 @@ export function ConsentGate() {
   if (isMrbHub && !user?.privacyNoticeAvailable) {
     return <main className="fixed inset-0 z-50 flex items-center justify-center bg-background p-4">
       <div className="w-full max-w-lg rounded-xl border border-border bg-card p-8">
-        <h1 className="mb-4 font-serif text-2xl font-bold">MRB privacy notice</h1>
-        <p className="mb-6 text-sm">The programme privacy notice is being finalised. Hub practice remains unavailable until it has been approved. You can sign out and return later.</p>
+        <h1 className="mb-4 font-serif text-2xl font-bold">Hub by Synops Consulting privacy notice</h1>
+        <p className="mb-6 text-sm">The Hub privacy notice is being finalised. Hub practice remains unavailable until it has been approved. You can sign out and return later.</p>
         <Link href="/privacy" className="underline">View privacy information</Link>
         <Button type="button" className="mt-4 w-full" onClick={() => void signOut()}>Sign out</Button>
       </div>
@@ -65,7 +65,7 @@ export function ConsentGate() {
           <h1 className="font-serif text-2xl font-bold text-foreground">Before you continue</h1>
         </div>
         <p className="mb-6 text-sm leading-relaxed text-muted-foreground">
-          {isMrbHub ? "Please read the MRB Practice Hub privacy notice and acknowledge that you have read it. This is not agreement to optional AI assistance; you can write manually." : "We have updated how we describe the handling and protection of your personal information. Please review our privacy policy and confirm that you accept it. Your learning data is processed to run your courses and is kept in line with that policy."}
+          {isMrbHub ? "Please read the Hub by Synops Consulting privacy notice and acknowledge that you have read it. This is not agreement to optional AI assistance; you can write manually." : "We have updated how we describe the handling and protection of your personal information. Please review our privacy policy and confirm that you accept it. Your learning data is processed to run your courses and is kept in line with that policy."}
         </p>
 
         <label className="mb-6 flex cursor-pointer items-start gap-3 text-sm text-foreground">
@@ -73,12 +73,12 @@ export function ConsentGate() {
             checked={checked}
             onCheckedChange={(v) => setChecked(v === true)}
             className="mt-0.5"
-            aria-label={isMrbHub ? "I have read and acknowledge the MRB privacy notice" : "I have read and accept the privacy policy"}
+            aria-label={isMrbHub ? "I have read and acknowledge the Hub by Synops Consulting privacy notice" : "I have read and accept the privacy policy"}
           />
           <span>
             {isMrbHub ? "I have read and acknowledge the" : "I have read and accept the"}{" "}
             <Link href="/privacy" className="font-medium text-primary underline">
-              {isMrbHub ? "MRB Privacy Notice" : "Privacy Policy"}
+              {isMrbHub ? "Hub Privacy Notice (Synops Consulting)" : "Privacy Policy"}
             </Link>
             .
           </span>
