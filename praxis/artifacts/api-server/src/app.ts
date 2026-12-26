@@ -93,12 +93,31 @@ const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false,
   message: { error: "Too many attempts. Please wait a few minutes and try again." },
 });
+// Signed-in traffic is counted per session, not per address: a whole cohort working together in
+// one workshop room shares one public address, and 50 candidates there used up a per-address
+// 1,000-a-minute allowance in under a minute in the stress test. Signed-out traffic is still
+// counted per address.
+const sessionKey = (req: Request): string => {
+  const tok = (req as Request & { cookies?: Record<string, string> }).cookies?.praxis_session;
+  return tok ? `s:${tok}` : `ip:${req.ip ?? ""}`;
+};
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000, limit: 1000, standardHeaders: "draft-7", legacyHeaders: false,
+  keyGenerator: sessionKey,
   // Exempt the health/identity probes: /api/readyz is this service's Railway
   // healthcheck, so it must never be rate-limited, a traffic spike would
   // otherwise 429 the probe and get an otherwise-healthy instance restarted at
   // the worst possible moment. (req.originalUrl is the full path across the /api mount.)
+  skip: (req) => {
+    const p = req.originalUrl.split("?")[0];
+    return p === "/api/healthz" || p === "/api/readyz" || p === "/api/version";
+  },
+  message: { error: "Rate limit exceeded. Slow down and retry shortly." },
+});
+// Per-address backstop, high enough for a full cohort on one connection, so a caller cannot dodge
+// the per-session limit by sending a made-up session cookie with every request.
+const addressLimiter = rateLimit({
+  windowMs: 60 * 1000, limit: 6000, standardHeaders: false, legacyHeaders: false,
   skip: (req) => {
     const p = req.originalUrl.split("?")[0];
     return p === "/api/healthz" || p === "/api/readyz" || p === "/api/version";
@@ -150,6 +169,7 @@ if (hubMode() === "mrb") {
   app.use("/api/auth", limits.address, limits.login, limits.recovery, limits.other);
 } else app.use("/api/auth", authLimiter);
 app.use("/api/dev", authLimiter);
+app.use("/api", addressLimiter);
 app.use("/api", apiLimiter);
 
 // Self-monitoring: count requests + 5xx per response for the health dashboard.
@@ -281,7 +301,15 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   // Report to Sentry (no-op unless SENTRY_DSN is configured) so 500s are visible in production.
   captureError(err, { url: req.originalUrl, method: req.method });
   if (res.headersSent) return;
-  res.status(500).json({ error: "Internal server error", detail: message });
+  // Client mistakes caught by the body parser (broken JSON, a body over the size limit) get their
+  // own 4xx answer, not a 500.
+  const status = (err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode;
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    res.status(status).json({ error: status === 413 ? "That is too large to send." : "The request could not be read." });
+    return;
+  }
+  // Never show internal error text (it can include database queries) outside development.
+  res.status(500).json({ error: "Internal server error", ...(process.env.NODE_ENV === "production" ? {} : { detail: message }) });
 });
 
 export default app;
