@@ -15,6 +15,7 @@ vi.mock("../middlewares/requireAuth", () => ({
     const account = req.header("X-Fixture-Role");
     if (!account) return res.sendStatus(401);
     req.userId = account;
+    req.dbUser = {partnerId:"mrb-fixture",role:"learner"};
     next();
   },
   requireSuperAdmin: (_req: unknown, res: any) => res.sendStatus(403),
@@ -165,4 +166,20 @@ describe("MRB witness evidence stays in the official portal", () => {
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({status:"pending",prompt:"Fictional test"});
   });
+});
+
+describe("MRB portfolio theory choices are self-only",()=>{
+ const path="/practice/me/credentials/fixture/portfolio-theories";
+ it("requires authentication and denies a foreign credential before reading its selections",async()=>{
+  expect((await call(path)).status).toBe(401);
+  stub.execute.mockResolvedValueOnce({rows:[]});
+  expect((await call(path,"foreign")).status).toBe(404);
+  expect(stub.execute).toHaveBeenCalledTimes(1);
+ });
+ it("returns own saved choices, uncached",async()=>{
+  const selection={content:"Phenomenon: fictional\nLens chosen: test",created_at:"2026-12-26"};
+  stub.execute.mockResolvedValueOnce({rows:[{id:"fixture"}]}).mockResolvedValueOnce({rows:[selection]});
+  const response=await call(path,"learner");expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");expect(await response.json()).toEqual([selection]);
+ });
 });

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
+import { isMrbHub } from "@/lib/hub";
 import { MessageCircle, X, Send } from "lucide-react";
 
 interface Msg { role: "user" | "assistant"; content: string }
@@ -60,8 +61,7 @@ export default function SupportChat() {
           <div className="flex-1 space-y-3 overflow-y-auto p-3">
             {messages.length === 0 && (
               <p className="text-sm text-muted-foreground">
-                Hi! I can help you use the platform - finding courses, credentials, switching language, or resetting a
-                password. What do you need?
+                {isMrbHub ? "Hi! I can help you use the Hub: finding your saved reflections and credentials, Learning Sets, portfolio copy, or signing in and resetting your password. What do you need?" : "Hi! I can help you use the platform - finding courses, credentials, switching language, or resetting a password. What do you need?"}
               </p>
             )}
             {messages.map((m, i) => (

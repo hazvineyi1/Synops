@@ -1,4 +1,6 @@
 import path from 'path';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { brotliCompressSync, gzipSync, constants } from 'node:zlib';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
@@ -29,6 +31,19 @@ export default defineConfig({
     react(),
     tailwindcss(),
     runtimeErrorOverlay(),
+    // Compress versioned static assets once at build time, not per incoming request.
+    { name: 'precompress-public-assets', apply: 'build', closeBundle() {
+      const assets = path.resolve(import.meta.dirname, 'dist/public/assets');
+      for (const file of readdirSync(assets, {withFileTypes:true})) {
+        if (!file.isFile() || !/\.(js|css)$/.test(file.name)) continue;
+        const full=path.join(assets,file.name), raw=readFileSync(full);
+        if(raw.length<1024)continue;
+        const br=brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:8}});
+        const gz=gzipSync(raw,{level:9});
+        if(br.length<raw.length)writeFileSync(full+'.br',br);
+        if(gz.length<raw.length)writeFileSync(full+'.gz',gz);
+      }
+    }},
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [

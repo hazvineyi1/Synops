@@ -549,6 +549,14 @@ router.get("/practice/me/credentials/:id/reflections", requireAuth, async (req, 
   const list = await rows(sql`SELECT id, stage, content, created_at FROM reflection_entries WHERE candidate_credential_id = ${req.params.id} ORDER BY created_at`);
   res.json(list);
 });
+// The Hub's copyable portfolio includes the candidate's explicit theory selections, not AI chat.
+router.get("/practice/me/credentials/:id/portfolio-theories", requireAuth, async (req, res) => {
+  if (hubMode() !== "mrb") { res.sendStatus(404); return; }
+  const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${req.userId!} AND partner_id = ${req.dbUser?.partnerId ?? ""} LIMIT 1`);
+  if (!own[0]) { res.status(404).json({ error: "Not found" }); return; }
+  const selections = await rows(sql`SELECT content, created_at FROM coach_messages WHERE candidate_credential_id = ${req.params.id} AND role = 'learner' AND kind = 'lens' ORDER BY created_at, id`);
+  res.set("Cache-Control","no-store").json(selections);
+});
 router.post("/practice/me/credentials/:id/reflections", requireAuth, async (req, res) => {
   const uid = req.userId!;
   const own = await rows(sql`SELECT id FROM candidate_credentials WHERE id = ${req.params.id} AND candidate_id = ${uid} LIMIT 1`);
@@ -2037,7 +2045,11 @@ router.post("/practice/name/select", requireAuth, async (req, res) => {
   const ph = phenomenonById(String(phenomenonId));
   const lens = ph ? lensById(ph.id, String(lensId)) : undefined;
   if (!ph || !lens) { res.status(400).json({ error: "Unknown phenomenon or lens" }); return; }
-  await saveCoachMsg(candidateCredentialId, "learner", `Phenomenon: ${ph.label}\nLens chosen: ${lens.name} (${lens.origin})`, "lens");
+  const selection = `Phenomenon: ${ph.label}\nLens chosen: ${lens.name} (${lens.origin})`;
+  if (hubMode() === "mrb") {
+    try { await insertCoachMessage(candidateCredentialId, "learner", selection, "lens"); }
+    catch { res.status(503).json({ error: "Your theory choice could not be saved. Please try again." }); return; }
+  } else await saveCoachMsg(candidateCredentialId, "learner", selection, "lens");
   res.json({ ok: true });
 });
 

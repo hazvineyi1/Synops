@@ -257,11 +257,11 @@ function StageDots({ lit }: { lit: Record<string, boolean> }) {
 // never promises submission, review or a verifiable credential here.
 const MRB_HUB_AUD = {
   ...AUD.leadership,
-  goal: 'This is your space to make sense of your practice. Start with a situation from work, choose a credential that fits it, and reflect on it with your coach over time. Save your reflections here. When your portfolio is ready, submit it and attach your evidence in MRB\'s own portal, as your programme handbook explains.',
+  goal: 'This is your space to make sense of your practice. Start with a situation from work, choose a credential that fits it, and reflect on it over time, on your own or with Mutale, your optional AI thinking partner. Save your reflections here. When your portfolio is ready, submit it and attach your evidence in MRB\'s own portal, as your programme handbook explains.',
   steps: (coach: string) => [
     ['Start with a situation from work', 'Think of a real moment when you made a decision or helped others act. Use roles, not names.'],
     ['Choose a credential that fits', 'Pick the leadership practice that best matches your situation.'],
-    [`Reflect with ${coach}`, 'Your coach asks rather than tells, helping you see what happened for you and for the people around you.'],
+    [`Reflect on your practice`, `${coach} is an optional AI thinking partner that asks questions rather than tells you what to think. You can reflect without it.`],
     ['Submit in MRB’s portal', 'Copy your portfolio text, then submit it and attach your evidence in MRB\'s portal.'],
   ] as [string, string][],
 };
@@ -272,7 +272,8 @@ export function PracticeHome() {
   const { guided } = useAdaptive(); // adaptive Guided/Pro density (unrelated to the demo audience)
   const { data: brand } = useBrandTheme();
   const prof = demoProfile(brand?.displayName);
-  const { audience, coachName, themeClass, showWhatsApp } = prof;
+  const { audience, themeClass, showWhatsApp } = prof;
+  const coachName = isMrbHub ? 'Mutale' : prof.coachName;
   const guidedDemo = prof.guided; // the guided practice UX (educator PD, PEJ Justice)
   const aud = isMrbHub ? MRB_HUB_AUD : AUD[audience];
   const programName = brand?.displayName || 'Practice';
@@ -297,7 +298,7 @@ export function PracticeHome() {
     ? { ...next, overline: 'Portfolio ready to review', cta: 'Review portfolio',
         detail: 'Check your saved reflections before submitting them separately in MRB’s portal.',
         href: next.href + '?view=portfolio' }
-    : next;
+    : isMrbHub && next.tone === 'start' ? { ...next, detail: 'Start with a real moment from your practice. Reflect on your own or with Mutale, your optional AI thinking partner.' } : next;
   const stateWord = mine.length === 0 ? 'Not started' : progress === 0 ? 'Beginning' : progress < 0.5 ? 'Underway' : progress < 1 ? 'Deep in practice' : 'Full range';
   // Guided demos are one-at-a-time: an in-flight credential (anything not yet recognised) locks the rest.
   const activeMine = mine.find((m) => m.status !== 'reviewed');

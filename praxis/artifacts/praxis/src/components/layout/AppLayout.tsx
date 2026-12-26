@@ -505,7 +505,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             onClick={() => { void stopImpersonating(); }}
             className="rounded-full bg-amber-950/15 hover:bg-amber-950/25 px-3 py-0.5 text-xs font-semibold transition-colors"
           >
-            Stop impersonating
+            {isMrbHub ? "Return to my account" : "Stop impersonating"}
           </button>
         </div>
       )}
@@ -681,7 +681,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   className="flex items-center gap-3 w-full px-3 py-2.5 rounded-md text-sm font-medium transition-colors hover:bg-white/5"
                   style={{ color: 'rgba(255,255,255,0.7)' }}
                 >
-                  <LogOut className="h-4 w-4 shrink-0" /> {t('nav.signOut')}
+                  <LogOut className="h-4 w-4 shrink-0" /> {isMrbHub ? 'Sign out' : t('nav.signOut')}
                 </button>
               </div>
             </>
@@ -759,7 +759,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               style={{ color: 'rgba(255,255,255,0.6)' }}
             >
               <LogOut className="h-5 w-5 shrink-0" />
-              {t('nav.signOut')}
+              {isMrbHub ? 'Sign out' : t('nav.signOut')}
             </button>
           </div>
         </div>

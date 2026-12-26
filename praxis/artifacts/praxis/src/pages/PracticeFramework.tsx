@@ -168,7 +168,7 @@ function ProgrammeCard({ p, credById, compById, competencies, primaryOf, canAdmi
   const mandatory = new Set(p.areas.flatMap((a) => a.credentials.filter((c) => c.mandatory).map((c) => c.credential_id)));
   const needsContent = distinct.filter((id) => { const c = credById.get(id); return c && (!c.has_activity || !c.has_outcomes); });
   const coverage = competencies.map((comp) => ({ comp, n: distinct.filter((id) => primaryOf(credById.get(id)) === comp.id).length }));
-  const statusTone = p.status === 'active' ? 'bg-emerald-600 text-white' : p.status === 'draft' ? 'bg-amber-500 text-white' : 'bg-muted text-foreground';
+  const statusTone = p.status === 'active' ? 'bg-emerald-800 text-white' : p.status === 'draft' ? 'bg-amber-100 text-amber-950' : 'bg-muted text-foreground';
 
   return (
     <Card className="rounded-none p-5 space-y-4">

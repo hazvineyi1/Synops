@@ -18,6 +18,7 @@ import { logger } from "./lib/logger";
 import { captureError } from "./lib/observability";
 import { shouldRedirectToCanonical } from "./lib/canonicalHost";
 import { hubMode, injectHubMeta, mrbHubRedirectTarget } from "./lib/hub";
+import { mrbCompressedAssets } from "./lib/mrbCompressedAssets";
 
 const app: Express = express();
 
@@ -195,6 +196,7 @@ if (fs.existsSync(clientDist)) {
     app.get(["/demos/mrb", "/demos/mrb/"], (_req, res) => { res.redirect(301, `${mrbTarget}/`); });
   }
 
+  if (HUB === "mrb") app.use(mrbCompressedAssets(clientDist));
   app.use(express.static(clientDist, HUB ? { index: false } : undefined));
 
   // ── Per-route metadata for public pages that are shared as links ──

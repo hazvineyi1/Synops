@@ -10,6 +10,7 @@ import { CycleRing } from '@/components/editorial';
 import { useBrandTheme } from '@/context/ThemeProvider';
 import { isMrbHub } from '@/lib/hub';
 import { formatPracticeDate } from '@/lib/mrbDates';
+import { mrbPortfolioText, type PortfolioTheory } from '@/lib/mrbPortfolio';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -174,8 +175,9 @@ export function PracticeCanvas() {
   const { data: reflections = [], isSuccess: reflectionsLoaded, isFetching: reflectionsFetching } = useQuery({ queryKey: ['practice-reflections', id], queryFn: () => apiFetch<Reflection[]>(`/practice/me/credentials/${id}/reflections`), enabled: !!id });
   const { data: existingEvidence = [] } = useQuery({ queryKey: ['practice-evidence', id], queryFn: () => apiFetch<Evidence[]>(`/practice/me/credentials/${id}/evidence`), enabled: !!id && !isMrbHub });
   const evidence = isMrbHub ? [] : existingEvidence;
+  const { data: portfolioTheories = [], isSuccess: theoriesLoaded, isFetching: theoriesFetching, isError: theoriesError, refetch: retryTheories } = useQuery({queryKey:['practice-portfolio-theories', id], queryFn:()=>apiFetch<PortfolioTheory[]>(`/practice/me/credentials/${id}/portfolio-theories`),enabled:!!id && isMrbHub});
 
-  const invalidate = useCallback(() => Promise.all([qc.invalidateQueries({ queryKey: ['practice-reflections', id] }), qc.invalidateQueries({ queryKey: ['practice-evidence', id] }), qc.invalidateQueries({ queryKey: ['practice-me'] })]), [qc, id]);
+  const invalidate = useCallback(() => Promise.all([qc.invalidateQueries({ queryKey: ['practice-reflections', id] }), qc.invalidateQueries({ queryKey: ['practice-evidence', id] }), qc.invalidateQueries({ queryKey: ['practice-me'] }), qc.invalidateQueries({queryKey:['practice-portfolio-theories',id]})]), [qc, id]);
   const off = useOffline(id, invalidate);
 
   // Entering a credential should start at the top of the page, not wherever the home page was scrolled.
@@ -230,14 +232,14 @@ export function PracticeCanvas() {
   // Only when guidance is on; with Eve off, fields fall back to writing directly on the page.
   const [eveField, setEveField] = useState<string | null>(null);
   const openEve = guided && !readOnly && eveOn ? (s: string) => setEveField(s) : undefined;
-  const portfolioSyncBlocked = !off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching;
+  const portfolioSyncBlocked = !off.online || off.flushing || off.pending.length > 0 || !reflectionsLoaded || reflectionsFetching || (isMrbHub && (!theoriesLoaded || theoriesFetching));
 
   if (reviewPortfolio && cc) {
     return (
       <div className="max-w-3xl mx-auto space-y-4">
         <button onClick={() => navigate('/practice/c/' + id)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" /> Back to your reflections</button>
         {off.online && off.pending.length > 0 && <Button size="sm" variant="outline" disabled={off.flushing} onClick={off.flush}>{off.flushing ? 'Syncing...' : 'Sync now'}</Button>}
-        <MrbHandover title={cc.title} reflections={reflections} syncBlocked={portfolioSyncBlocked} />
+        <MrbHandover title={cc.title} theories={portfolioTheories} reflections={reflections} syncBlocked={portfolioSyncBlocked} theoriesError={theoriesError} retryTheories={retryTheories} />
       </div>
     );
   }
@@ -364,7 +366,7 @@ export function PracticeCanvas() {
           {cc && <PeerExemplars credentialId={cc.credential_id} />}
 
           {/* MRB hub: submission and review happen in MRB's own portal, so the hub offers a hand-over instead. */}
-          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} reflections={reflections} syncBlocked={portfolioSyncBlocked} />}
+          {isMrbHub && <MrbHandover title={cc?.title ?? 'Credential'} theories={portfolioTheories} reflections={reflections} syncBlocked={portfolioSyncBlocked} theoriesError={theoriesError} retryTheories={retryTheories} />}
           {/* The gateway opens only when the cycle is whole. */}
           {!isMrbHub && !submitted && (litCount >= 4
             ? <GatewaySubmit cc={cc} reflections={reflections.length} evidence={evidence.length} onChange={invalidate} />
@@ -1126,20 +1128,12 @@ function ExemplarShare({ id }: { id: string }) {
  * offers MRB's three gateways as a self-check (published in the programme handbook), and copies the
  * candidate's own reflections as plain text. Evidence files are attached only in the official portal.
  */
-function MrbHandover({ title, reflections, syncBlocked }: { title: string; reflections: Reflection[]; syncBlocked: boolean }) {
+function MrbHandover({ title, theories, reflections, syncBlocked, theoriesError, retryTheories }: { title: string; theories: PortfolioTheory[]; reflections: Reflection[]; syncBlocked: boolean; theoriesError: boolean; retryTheories: () => unknown }) {
   const [copied, setCopied] = useState(false);
   const [showText, setShowText] = useState(false);
-  const text = () => {
-    const lines: string[] = [title, ''];
-    if (reflections.length) {
-      lines.push('Reflections');
-      for (const r of reflections) lines.push(`${stageLabel(r.stage)} (${formatPracticeDate(r.created_at, isMrbHub)}): ${r.content}`);
-      lines.push('');
-    }
-    return lines.join('\n');
-  };
+  const text = () => mrbPortfolioText(title, theories, reflections);
   const copy = async () => { if (syncBlocked) return; try { await navigator.clipboard.writeText(text()); setCopied(true); setTimeout(() => setCopied(false), 2500); } catch { setShowText(true); } };
-  const empty = reflections.length === 0;
+  const empty = reflections.length === 0 && theories.length === 0;
   return (
     <Card className="rounded-none p-5 space-y-3">
       <h2 id="mrb-portfolio-review" tabIndex={-1} className="ed-overline text-muted-foreground scroll-mt-4">Review portfolio</h2>
@@ -1158,7 +1152,8 @@ function MrbHandover({ title, reflections, syncBlocked }: { title: string; refle
         {!empty && !syncBlocked && <Button size="sm" variant="outline" aria-expanded={showText} onClick={() => setShowText((shown) => !shown)}>{showText ? 'Hide portfolio text' : 'Show text to copy manually'}</Button>}
       </div>
       {copied && <p role="status" className="text-sm">Portfolio text copied.</p>}
-      {syncBlocked && <p role="status" className="text-sm">Portfolio copy is paused until your saved reflections reach the Hub. If you are offline, reconnect to finish saving.</p>}
+      {syncBlocked && <p role="status" className="text-sm">Portfolio copy is paused until your saved reflections and theory choices are loaded and up to date. If you are offline, reconnect to finish saving.</p>}
+      {theoriesError && <div role="alert" className="text-sm">Could not load your saved theory choices. <button className="underline" onClick={()=>void retryTheories()}>Try again</button></div>}
       {showText && !syncBlocked && <label className="block text-sm">Portfolio text<textarea aria-label="Portfolio text" className="block w-full border p-2" rows={6} value={text()} readOnly /></label>}
     </Card>
   );

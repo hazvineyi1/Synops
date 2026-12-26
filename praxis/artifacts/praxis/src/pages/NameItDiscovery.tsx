@@ -89,7 +89,7 @@ export function NameItDiscovery({ id, coachName = 'Mutale', onSaved }: { id: str
     setTestBusy(true);setErr(null);
     try{
       await apiFetch('/practice/name/select',{method:'POST',body:JSON.stringify({candidateCredentialId:id,phenomenonId:chosenPhenom.id,lensId:l.id})});
-      setChosenLens(l);setQuestions(null);resetAnswers();
+      setChosenLens(l);setQuestions(null);resetAnswers();onSaved?.();
       await getFitQuestions(chosenPhenom,l);
     }catch(e){setErr(e instanceof Error?e.message:'Could not save your choice. Please try again.');}
     finally{setTestBusy(false);}

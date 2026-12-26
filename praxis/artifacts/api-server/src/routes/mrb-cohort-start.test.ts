@@ -45,11 +45,11 @@ afterAll(async () => {
   if (originalMode === undefined) delete process.env.HUB_MODE; else process.env.HUB_MODE = originalMode;
   await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve()));
 });
-function call(path: string, role?: string, user = "lead", partner = "mrb", preview = false) {
+function call(path: string, role?: string, user = "lead", partner = "mrb", preview = false, body: unknown = {}) {
   return fetch(base + path, { method: "POST", headers: {
     ...(role ? { "X-QA-Role": role } : {}), "X-QA-User": user, "X-QA-Partner": partner,
     ...(preview ? { "X-QA-Preview": "owner" } : {}), "Content-Type": "application/json",
-  }, body: "{}" });
+  }, body: JSON.stringify(body) });
 }
 function transaction(...results: unknown[][]) {
   const execute = vi.fn();
@@ -95,4 +95,19 @@ it("does not start any learner on a stale or empty roster", async () => {
   expect((await call(route + "/a", "mrb_programme_lead")).status).toBe(409);
   expect(execute).toHaveBeenCalledTimes(2);
   expect(stub.audit).not.toHaveBeenCalled();
+});
+
+it("identifies an ineligible lead email without preparing a roster", async () => {
+ const execute=transaction([]);
+ const r=await call(route,"super_admin","owner","mrb",false,{label:"Fictional",leadEmail:"wrong@example.test",emails:["learner@example.test"]});
+ expect(r.status).toBe(409);expect((await r.json()).error).toContain("wrong@example.test");expect(execute).toHaveBeenCalledTimes(1);
+});
+it("identifies only the ineligible submitted learner addresses", async () => {
+ const execute=transaction([{id:"lead"}],[{id:"eligible",email:"ok@example.test"}]);
+ const r=await call(route,"super_admin","owner","mrb",false,{label:"Fictional",leadEmail:"lead@example.test",emails:["ok@example.test","wrong@example.test"]});
+ expect(r.status).toBe(409);const error=(await r.json()).error;expect(error).toContain("wrong@example.test");expect(error).not.toContain("ok@example.test");expect(execute).toHaveBeenCalledTimes(2);
+});
+it("identifies malformed input before querying the database", async () => {
+ const r=await call(route,"super_admin","owner","mrb",false,{label:"Fictional",leadEmail:"lead@example.test",emails:["bad"]});
+ expect(r.status).toBe(400);expect((await r.json()).error).toContain("bad");expect(stub.transaction).not.toHaveBeenCalled();
 });

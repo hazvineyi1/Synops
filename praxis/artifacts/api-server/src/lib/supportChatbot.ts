@@ -1,4 +1,5 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { hubMode } from "./hub";
 
 /**
  * Learner-facing support chatbot. Answers "how do I..." questions about using the platform -
@@ -22,6 +23,8 @@ export interface SupportContext {
 
 function systemPrompt(ctx: SupportContext): string {
   const who = ctx.firstName ? ` You are speaking with ${ctx.firstName}.` : "";
+  if (hubMode() === "mrb") return `You are the friendly in-app support assistant for the Hub provided by Synops Consulting on behalf of MRB.${who}
+Help people navigate their own account, saved reflections, credentials, Learning Sets, tutors, password recovery, and copying portfolio text to MRB’s separate portal. The Hub offers practice reflection, not courses or grades. Mutale is an optional AI thinking partner; a human tutor is separate. Credential submissions, evidence attachments and formal assessment happen only in MRB’s portal. Do not invent capabilities, approve a learner, access or reveal other accounts, give credential decisions, or do their reflective work. Keep answers short and practical, in plain English. If unsure, suggest contacting the programme administrator or Synops Hub support. Do not ask for personal, patient, colleague, client or confidential information.`;
   return `You are the friendly in-app support assistant for a South African online learning platform.${who}
 
 Your job is to help with USING the platform, for example:

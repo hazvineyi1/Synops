@@ -51,7 +51,7 @@ export function PracticeTutoring() {
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-semibold">{name(t)}</span>
                 {!isMrbHub && t.plan.length > 0 && (pending === 0
-                  ? <Badge className="rounded-none text-[10px] bg-emerald-600 text-white gap-1"><CheckCircle2 className="h-3 w-3" /> Plan agreed</Badge>
+                  ? <Badge className="rounded-none text-[10px] bg-emerald-800 text-white gap-1"><CheckCircle2 className="h-3 w-3" /> Plan agreed</Badge>
                   : <Badge variant="outline" className="rounded-none text-[10px]">{pending} to agree</Badge>)}
                 {!isMrbHub && pending > 0 && <Button size="sm" className="ml-auto" disabled={approve.isPending} onClick={() => approve.mutate(t.id)}>Agree plan</Button>}
               </div>

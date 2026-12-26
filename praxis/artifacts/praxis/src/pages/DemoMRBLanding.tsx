@@ -21,7 +21,8 @@ import { useSession } from "@/context/SessionContext";
 const CHARCOAL = "#353535";
 const CHARCOAL_HI = "#454545";
 const SLATE = "#4F596B"; // logotype
-const GREEN = "#3FB383"; // buttons and links
+const GREEN = "#176B4C"; // accessible dark green for controls and text; keep the logotype unchanged
+const GREEN_BUTTON = "#3FB383"; // keep brand-green button with dark readable lettering
 const GREEN_LOGO = "#4DC187"; // logotype
 const PAGE = "#FAFAFA";
 const PANEL = "#F5F5F5";
@@ -49,7 +50,9 @@ const PEOPLE = [
 // The hub at MRB's own address is a space for making sense of practice: choosing which credential to
 // claim, submitting and review stay with MRB in its own portal, so the hub never promises them.
 const HUB_STEPS = [
-  ...STEPS.slice(0, 3),
+  STEPS[0],
+  { n: "2", title: "Reflect, with Mutale if you choose", body: "Mutale is an optional AI thinking partner that asks questions, rather than deciding for you. You can also reflect on your own." },
+  STEPS[2],
   { n: "4", title: "Take it to MRB", body: "When your portfolio is ready, you submit it through MRB's own portal. Submission and review happen there, not here." },
 ];
 
@@ -170,7 +173,7 @@ export default function DemoMRBLanding({ mode = "demo" }: { mode?: "demo" | "hub
                 disabled={busy}
                 style={{
                   display: "inline-flex", alignItems: "center", gap: 8,
-                  background: GREEN, color: "#fff", border: "none", borderRadius: 6,
+                  background: GREEN_BUTTON, color: "#111111", border: "none", borderRadius: 6,
                   padding: "12px 20px", fontFamily: SANS, fontSize: 15, fontWeight: 600,
                   cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1,
                 }}

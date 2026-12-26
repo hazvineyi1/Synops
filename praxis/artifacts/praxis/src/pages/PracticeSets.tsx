@@ -76,12 +76,17 @@ export function PracticeSets() {
       )}
 
       {!sets && !err && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>}
-      {sets && sets.length === 0 && <p className="text-sm text-muted-foreground">You are not in a learning set yet.</p>}
+      {sets && sets.length === 0 && <div className="rounded-md border border-border bg-background p-4 space-y-3">
+        <p className="text-sm font-semibold">You are not in a learning set yet.</p>
+        {isMrbHub && !isSuper ? <><p className="text-sm">Your programme administrator will arrange your group. You can continue your own reflection while you wait. If you expected to have a group already, contact your administrator.</p><Button onClick={() => navigate('/practice')}>Continue my reflections</Button></> : isSuper ? <p className="text-sm">Create a set above and add its members.</p> : null}
+      </div>}
+      {isMrbHub && !isSuper && !!sets?.length && <div className="rounded-md border border-border p-4 space-y-2"><p className="font-semibold text-sm">Your next step</p><p className="text-sm">Open a learning set below. Bring a real work situation without identifying details, or open a colleague’s topic and ask an open question. If you have posted your own topic, check for questions to answer.</p></div>}
       <div className="space-y-2">
         {(sets ?? []).map((s) => (
           <button key={s.id} onClick={() => navigate(`/practice/sets/${s.id}`)} className="w-full text-left rounded-md border border-border bg-background p-4 hover:border-primary/40 transition-colors">
             <div className="font-serif font-semibold">{s.title}</div>
             <div className="text-xs text-muted-foreground mt-1">{s.member_count} member{s.member_count === 1 ? '' : 's'} · {s.topic_count} topic{s.topic_count === 1 ? '' : 's'}</div>
+            {isMrbHub && <span className="text-sm font-medium underline mt-2 inline-block">Open set</span>}
           </button>
         ))}
       </div>
@@ -141,7 +146,7 @@ export function PracticeSet() {
       )}
 
       <div className="space-y-2">
-        {data.topics.length === 0 && <p className="text-sm text-muted-foreground">No topics yet. Be the first to bring one.</p>}
+        {data.topics.length === 0 && <div className="space-y-2 text-sm"><p>No topics yet. Bring a real workplace situation for your group to explore.</p>{isMrbHub && !showBring && <Button onClick={() => setShowBring(true)}>Bring my first topic</Button>}</div>}
         {data.topics.map((t) => (
           <button key={t.id} onClick={() => navigate(`/practice/sets/${id}/t/${t.id}`)} className="w-full text-left rounded-md border border-border bg-background p-4 hover:border-primary/40 transition-colors">
             <div className="flex items-center justify-between gap-2">
@@ -226,6 +231,7 @@ export function PracticeTopic() {
         </div>
       )}
 
+      {isMrbHub && <div className="rounded-md border border-border p-3 space-y-2"><p className="text-sm font-semibold">Your next step</p><p className="text-sm">{isClosed ? 'Take what you learned back to your own reflection. You can still read this discussion.' : isQuestions ? t.isAuthor ? questionsThisRound ? 'Answer the questions in this round. When you have explored the situation, move to possible explanations.' : 'Wait for colleagues to ask questions. You can return to your own reflections while you wait.' : 'Ask an open question about the experience. Avoid advice or solutions for now.' : t.isAuthor ? 'Consider the explanations, respond to what fits and why, then close the topic when you are ready.' : 'Offer a possible explanation and explain why it may fit. Do not decide for the author.'}</p>{(isClosed || (isQuestions && t.isAuthor && !questionsThisRound)) && <Button size="sm" variant="outline" onClick={() => navigate('/practice')}>Continue my reflections</Button>}</div>}
       <div className="space-y-3">
         {data.posts.map((p) => (
           <div key={p.id} className={`rounded-md border p-3 ${p.kind === 'answer' ? 'border-primary/30 bg-primary/5' : 'border-border bg-background'}`}>

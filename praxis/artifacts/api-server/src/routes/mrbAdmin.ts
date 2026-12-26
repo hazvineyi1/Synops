@@ -694,9 +694,13 @@ router.post("/mrb-admin/cohort-start", hubOnly, requireAuth, requireSuperAdmin, 
   const leadEmail = typeof req.body?.leadEmail === "string" ? req.body.leadEmail.trim().toLowerCase() : "";
   const emails: string[] = Array.isArray(req.body?.emails) && req.body.emails.every((v: unknown) => typeof v === "string")
     ? Array.from(new Set<string>(req.body.emails.map((v: string) => v.trim().toLowerCase()).filter(Boolean))) : [];
-  if (!label || label.length > 120 || !leadEmail || emails.length < 1 || emails.length > 200 || emails.includes(leadEmail)) {
-    res.status(400).json({ error: "Enter a cohort name, a separate lead account, and 1 to 200 learner emails." }); return;
-  }
+  const emailSyntax = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!label || label.length > 120) { res.status(400).json({ error: "Enter a cohort name (up to 120 characters)." }); return; }
+  if (!emailSyntax.test(leadEmail)) { res.status(400).json({ error: "Enter a valid programme lead email." }); return; }
+  if (emails.length < 1 || emails.length > 200) { res.status(400).json({ error: "Enter 1 to 200 learner emails." }); return; }
+  const malformed = emails.filter(email => !emailSyntax.test(email));
+  if (malformed.length) { res.status(400).json({error: "Check the format of these learner emails: " + malformed.join(", ")}); return; }
+  if (emails.includes(leadEmail)) { res.status(400).json({ error: `The programme lead email (${leadEmail}) cannot also be on the learner roster.` }); return; }
   await ensureTables();
   try {
     const created = await db.transaction(async (tx) => {
@@ -704,16 +708,20 @@ router.post("/mrb-admin/cohort-start", hubOnly, requireAuth, requireSuperAdmin, 
         SELECT id FROM users WHERE partner_id = ${scope.partnerId} AND email = ${leadEmail}
           AND role = 'mrb_programme_lead' AND status = 'active' AND deleted_at IS NULL AND archived_at IS NULL
           AND password_hash IS NOT NULL FOR UPDATE`)).rows;
-      if (!lead) return null;
-      const pending = (await tx.execute<{ id: string }>(sql`
-        SELECT u.id FROM users u
+      if (!lead) return { error: `Programme lead email ${leadEmail}: use an active, separate Programme lead account that has set a password.` };
+      const pending = (await tx.execute<{ id: string; email: string }>(sql`
+        SELECT u.id, u.email FROM users u
         WHERE u.partner_id = ${scope.partnerId} AND u.email IN (${sql.join(emails.map(email => sql`${email}`), sql`, `)})
           AND u.role = 'learner' AND u.status = 'pending' AND u.password_hash IS NOT NULL
           AND u.deleted_at IS NULL AND u.archived_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM candidate_credentials cc WHERE cc.candidate_id = u.id)
           AND NOT EXISTS (SELECT 1 FROM mrb_launch_members m WHERE m.learner_id = u.id)
         ORDER BY u.id FOR UPDATE`)).rows;
-      if (pending.length !== emails.length) return null;
+      if (pending.length !== emails.length) {
+        const eligible = new Set(pending.map(row => row.email));
+        const wrong = emails.filter(email => !eligible.has(email));
+        return { error: "These learner emails are not eligible for this roster: " + wrong.join(", ") + ". Check that each learner has signed up, is waiting for approval, and is not on another roster." };
+      }
       const [cohort] = (await tx.execute<{ id: string }>(sql`
         INSERT INTO mrb_launch_cohorts (partner_id, label, lead_id, created_by)
         VALUES (${scope.partnerId}, ${label}, ${lead.id}, ${req.userId}) RETURNING id`)).rows;
@@ -722,7 +730,7 @@ router.post("/mrb-admin/cohort-start", hubOnly, requireAuth, requireSuperAdmin, 
         VALUES ${sql.join(pending.map(member => sql`(${cohort.id}, ${member.id})`), sql`, `)}`);
       return cohort;
     });
-    if (!created) { res.status(409).json({ error: "The lead needs a separate active Hub account, and every learner must be awaiting approval and not already on another roster." }); return; }
+    if ("error" in created) { res.status(409).json({ error: created.error }); return; }
     await logAudit(req, "mrb.cohort_prepared", "mrb_cohort", created.id, { count: emails.length });
     res.status(201).json({ id: created.id });
   } catch (err) {
