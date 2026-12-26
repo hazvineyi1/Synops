@@ -503,13 +503,21 @@ router.get("/practice/me", requireAuth, async (req, res) => {
 });
 
 // POST /practice/me/credentials -- choose a credential (with justification + order).
+// Longest single reflection entry the Hub accepts (about 3,300 words). The Hub never trims a
+// candidate's words; an over-long entry is refused with a clear message instead. The page checks
+// this first, so a refused save is never left queued on the candidate's device.
+const MRB_REFLECTION_MAX = 20000;
+const MRB_TOO_LONG = "This entry is longer than 20,000 characters. Split it into two entries and save each one.";
+
 router.post("/practice/me/credentials", requireAuth, async (req, res) => {
   if (hubMode() === "mrb" && req.dbUser?.role !== "learner") { res.status(403).json({ error: "Only a learner can choose their own credential." }); return; }
   const uid = req.userId!;
   const { credentialId, justification, sort } = req.body ?? {};
   if (!credentialId) { res.status(400).json({ error: "credentialId is required" }); return; }
-  const cred = await rows<{ partner_id: string }>(sql`SELECT partner_id FROM practice_credentials WHERE id = ${credentialId} LIMIT 1`);
-  if (!cred[0] || (hubMode() === "mrb" && cred[0].partner_id !== req.dbUser?.partnerId)) { res.status(404).json({ error: "Credential not found" }); return; }
+  if (typeof credentialId !== "string") { res.status(400).json({ error: "credentialId is required" }); return; }
+  const cred = await rows<{ partner_id: string; published: boolean | null }>(sql`SELECT partner_id, published FROM practice_credentials WHERE id = ${credentialId} LIMIT 1`);
+  // In the Hub a candidate can only take up a credential MRB has published, in MRB's own catalogue.
+  if (!cred[0] || (hubMode() === "mrb" && (cred[0].partner_id !== req.dbUser?.partnerId || cred[0].published !== true))) { res.status(404).json({ error: "Credential not found" }); return; }
   const inserted = await rows(sql`
     INSERT INTO candidate_credentials (candidate_id, credential_id, partner_id, sort, justification, status)
     VALUES (${uid}, ${credentialId}, ${cred[0].partner_id}, ${Number(sort) || 0}, ${justification ?? null}, 'chosen')
@@ -564,6 +572,8 @@ router.post("/practice/me/credentials/:id/reflections", requireAuth, async (req,
   const { stage, content, source, typedMs, pasteCount, requestId } = req.body ?? {};
   const saveId = hubMode() === "mrb" && typeof requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ? requestId.toLowerCase() : null;
   if (!content || !String(content).trim()) { res.status(400).json({ error: "content is required" }); return; }
+  if (hubMode() === "mrb" && String(content).length > MRB_REFLECTION_MAX) { res.status(413).json({ error: MRB_TOO_LONG }); return; }
+  if (stage != null && (typeof stage !== "string" || stage.length > 40)) { res.status(400).json({ error: "stage is not valid" }); return; }
   // Provenance is a best-effort trust signal, never a gate: 'typed' (live, in-app), 'pasted', or null.
   const src = source === "pasted" || source === "typed" || source === "whatsapp" || source === "coached" ? source : null;
   const tms = Number.isFinite(Number(typedMs)) ? Math.max(0, Math.min(3_600_000, Math.round(Number(typedMs)))) : null;
@@ -592,6 +602,7 @@ router.post("/practice/me/credentials/:id/reflections/expectation-outcome", requ
     { stage: "prediction", content: expectation.trim(), id: expectationId },
     { stage: "surprise", content: outcome.trim(), id: outcomeId },
   ].filter((entry) => entry.content);
+  if (entries.some((entry) => entry.content.length > MRB_REFLECTION_MAX)) { res.status(413).json({ error: MRB_TOO_LONG }); return; }
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (entries.some(({ id }) => typeof id !== "string" || !uuid.test(id)) ||
       new Set(entries.map(({ id }) => id.toLowerCase())).size !== entries.length) {
