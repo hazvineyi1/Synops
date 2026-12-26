@@ -20,6 +20,10 @@ import {
 
 // Where candidates upload their portfolio. Submission and review happen in MRB's own portal.
 const MRB_PORTAL_URL = 'https://learningjourney.themrb.org.uk/auth';
+// Longest single reflection entry the Hub accepts (about 3,300 words). Checked here first so an
+// over-long entry is never queued on the device, where a refused save would block later saves.
+const MRB_REFLECTION_MAX = 20000;
+const MRB_TOO_LONG = `This entry is longer than ${MRB_REFLECTION_MAX.toLocaleString('en-GB')} characters. Split it into two entries and save each one.`;
 
 /** Offline capture: pending queue + connection status, flushed automatically when back online. */
 function useOffline(ccId: string, onSynced: () => Promise<unknown>) {
@@ -653,6 +657,7 @@ function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = 
   const [expected, setExpected] = useState(() => isMrbHub ? loadDraft(draftKey + '_expected') : '');
   const [actual, setActual] = useState(() => isMrbHub ? loadDraft(draftKey + '_actual') : '');
   const [pairError, setPairError] = useState(false);
+  const [pairTooLong, setPairTooLong] = useState(false);
   const queuedPair = useRef<{ expectation: string; outcome: string } | null>(null);
   useEffect(() => {
     if (isMrbHub) {
@@ -667,6 +672,8 @@ function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = 
     const e = expected.trim(), a = actual.trim();
     if (!e && !a) return;
     const p = prov.read();
+    if (isMrbHub && (e.length > MRB_REFLECTION_MAX || a.length > MRB_REFLECTION_MAX)) { setPairTooLong(true); return; }
+    setPairTooLong(false);
     if (isMrbHub) {
       if (queuedPair.current?.expectation === e && queuedPair.current.outcome === a) return;
       const payload = { ...p, expectation: e, outcome: a, expectationId: e ? crypto.randomUUID() : null, outcomeId: a ? crypto.randomUUID() : null };
@@ -734,6 +741,7 @@ function PredictionPanel({ id, off, reflections, readOnly, onChange, showList = 
             <textarea aria-label="What actually happened" value={actual} onChange={(e) => { queuedPair.current = null; setActual(e.target.value); prov.onType(); }} onPaste={prov.onPaste} rows={2} placeholder="Where did reality differ from your prediction?" className="mt-1 w-full rounded-none border border-input bg-background px-3 py-2 text-sm" />
           </div>
           {pairError && <p role="alert" className="text-sm">Could not save this on your device. Your text is still here. Try saving again before leaving this page.</p>}
+          {pairTooLong && <p role="alert" className="text-sm text-destructive">{MRB_TOO_LONG}</p>}
           <div className="flex justify-end">
             <Button size="sm" disabled={busy || (!expected.trim() && !actual.trim())} onClick={save} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> Save expectation and outcome</Button>
           </div>
@@ -771,6 +779,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
   const [content, setContent] = useState(() => loadDraft(draftKey));
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [tooLong, setTooLong] = useState(false);
   const submittingRef = useRef(false);
   const lastSave = useRef<{ stage: string; text: string; id: string } | null>(null);
   useEffect(() => { saveDraft(draftKey, content); }, [content, draftKey]);
@@ -787,6 +796,8 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
   const submitReflection = async () => {
     const text = content.trim();
     if (!text || submittingRef.current) return;
+    if (isMrbHub && text.length > MRB_REFLECTION_MAX) { setTooLong(true); return; }
+    setTooLong(false);
     const previous = lastSave.current;
     const requestId = isMrbHub ? (previous && previous.stage === stage && previous.text === text ? previous.id : crypto.randomUUID()) : undefined;
     if (requestId) lastSave.current = { stage, text, id: requestId };
@@ -874,6 +885,7 @@ function ReflectionPanel({ id, reflections, readOnly, onChange, off, focusStages
           <AnonymityNote />
           {isMrbHub && <p id="mrb-reflection-draft-help" className="text-xs text-muted-foreground">Your draft stays in this browser. Select Save reflection to add it to your portfolio. If you save offline, it will sync when you reconnect.</p>}
           {saveError && <p role="alert" className="text-sm text-destructive">This reflection could not be saved. Your text is still here. Copy it before leaving, or try saving again.</p>}
+          {tooLong && <p role="alert" className="text-sm text-destructive">{MRB_TOO_LONG}</p>}
           <div className="flex justify-end">
             <Button size="sm" disabled={!content.trim() || busy} onClick={submitReflection} className="gap-1.5 rounded-none"><Plus className="h-4 w-4" /> {busy && isMrbHub ? 'Saving…' : isMrbHub ? 'Save reflection' : 'Add to reflection'}</Button>
           </div>
