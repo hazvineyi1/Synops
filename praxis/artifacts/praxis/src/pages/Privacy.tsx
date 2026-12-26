@@ -1,9 +1,40 @@
+import { useEffect, useState } from "react";
+import { isMrbHub } from "@/lib/hub";
+import { apiFetch } from "@/lib/api";
+import { Link } from "wouter";
+
+type Notice = { title: string; updated: string; sections: Array<{ heading: string; paragraphs: string[] }> };
+function MrbPrivacy() {
+  const [result,setResult]=useState<{available:boolean;version?:string;notice?:Notice}|null>(null);
+  const [error,setError]=useState(false);
+  useEffect(()=>{
+    let mounted=true;
+    apiFetch<{available:boolean;version?:string;notice?:Notice}>("/consent/notice")
+      .then(r=>{if(mounted)setResult(r);})
+      .catch(()=>{if(mounted)setError(true);});
+    return ()=>{mounted=false;};
+  },[]);
+  return <main className="min-h-screen bg-background px-6 py-12">
+    <article className="max-w-[820px] mx-auto space-y-6">
+      <h1 className="font-serif text-4xl text-primary">{result?.notice?.title ?? "MRB Practice Hub privacy notice"}</h1>
+      {error ? <p role="alert">The privacy notice could not be loaded. Please try again later.</p> : !result ? <p role="status">Loading privacy notice…</p> : !result.available || !result.notice ? <p>The MRB privacy notice is being finalised. It will be available before participant access opens.</p> : <>
+        <p className="text-sm text-muted-foreground">Last updated: {result.notice.updated}</p>
+        {result.notice.sections.map((s,i)=><section key={i} className="space-y-3">
+          <h2 className="font-serif text-2xl text-primary">{s.heading}</h2>
+          {s.paragraphs.map((p,j)=><p className="leading-relaxed" key={j}>{p}</p>)}
+        </section>)}
+      </>}
+      <Link href="/" className="underline text-primary">Return to the Hub</Link>
+    </article>
+  </main>;
+}
 /**
  * Public privacy policy for Synops Praxis. Linked from the marketing footer
  * (Home.tsx) and routed at /privacy. Describes the data the LMS actually holds
  * (accounts, enrolments, gradebook, credentials) for its partner organisations.
  */
 export function Privacy() {
+  if (isMrbHub) return <MrbPrivacy />;
   return (
     <div className="min-h-screen bg-background pt-20 font-sans">
       <section className="py-20 max-w-[820px] mx-auto px-6">

@@ -29,7 +29,7 @@ import {
   SESSION_COOKIE,
 } from "../lib/auth";
 import { verifyTotp, normalizeBackupCode } from "../lib/totp";
-import { PRIVACY_POLICY_VERSION, consentRequired } from "../lib/popia";
+import { currentPrivacyPolicyVersion, privacyNoticeAvailable, consentRequired } from "../lib/popia";
 import { mfaSetupRequired } from "../lib/mfaPolicy";
 import {
   availableMethods, verifyTotpForUser, consumeBackupCode, verifyOtpChallenge, createOtpChallenge,
@@ -60,7 +60,8 @@ function publicUser(u: typeof usersTable.$inferSelect, impersonatorId?: string) 
     // POPIA: has this user accepted the current privacy-policy version? The SPA
     // shows a blocking consent gate when consentRequired is true.
     consentVersion: u.consentVersion ?? null,
-    privacyPolicyVersion: PRIVACY_POLICY_VERSION,
+    privacyPolicyVersion: currentPrivacyPolicyVersion(),
+    privacyNoticeAvailable: privacyNoticeAvailable(),
     consentRequired: consentRequired(u.consentVersion),
     // 2FA policy: admin roles must enrol. The SPA gates the console until they do.
     mfaEnabled: !!u.mfaEnabled,

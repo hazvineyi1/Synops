@@ -1,3 +1,5 @@
+import { hubMode } from "./hub";
+import { approvedMrbPrivacyNotice } from "./mrbPrivacyNotice";
 /**
  * POPIA compliance constants shared across the Praxis API.
  *
@@ -11,6 +13,12 @@
 export const PRIVACY_POLICY_VERSION = "2026-07";
 
 /** True when the user has not accepted the current privacy-policy version. */
+export function currentPrivacyPolicyVersion(): string {
+  return hubMode() === "mrb" ? approvedMrbPrivacyNotice()?.version ?? "mrb-notice-pending" : PRIVACY_POLICY_VERSION;
+}
+export function privacyNoticeAvailable(): boolean {
+  return hubMode() !== "mrb" || approvedMrbPrivacyNotice() !== null;
+}
 export function consentRequired(consentVersion: string | null | undefined): boolean {
-  return consentVersion !== PRIVACY_POLICY_VERSION;
+  return !privacyNoticeAvailable() || consentVersion !== currentPrivacyPolicyVersion();
 }

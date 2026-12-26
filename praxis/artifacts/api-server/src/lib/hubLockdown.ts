@@ -5,6 +5,8 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 import { SESSION_COOKIE } from "./auth";
 import { hubMode } from "./hub";
 import { hubAdminMayCall, mrbOwnerMfaMayCall } from "./hubAdminAccess";
+import { consentRequired } from "./popia";
+import { mrbConsentExempt } from "./mrbPrivacyNotice";
 
 /**
  * MRB hub only (HUB_MODE=mrb). The platform owner (super_admin) and the MRB administrator (mrb_admin)
@@ -22,7 +24,7 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
   // the caller themselves and only read or write that caller's consent.
   if (
     (req.method === "POST" && /^\/consent\/?$/i.test(req.path)) ||
-    (req.method === "GET" && /^\/consent\/status\/?$/i.test(req.path))
+    (req.method === "GET" && /^\/consent\/(status|notice)\/?$/i.test(req.path))
   ) { next(); return; }
   // Restricted programme leads must be checked even on otherwise allowed segments.
 
@@ -30,7 +32,7 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
   if (!token) { next(); return; } // signed out: the route's own auth answers
   try {
     const [row] = await db
-      .select({ role: usersTable.role, mfaEnabled: usersTable.mfaEnabled, email: usersTable.email })
+      .select({ role: usersTable.role, mfaEnabled: usersTable.mfaEnabled, email: usersTable.email, consentVersion: usersTable.consentVersion })
       .from(authSessionsTable)
       .innerJoin(usersTable, eq(usersTable.id, authSessionsTable.userId))
       .where(and(eq(authSessionsTable.token, token), isNull(authSessionsTable.revokedAt), gt(authSessionsTable.expiresAt, new Date())))
@@ -41,6 +43,10 @@ export const hubAdminLockdown: RequestHandler = async (req, res, next) => {
     }
     if (row && !mrbOwnerMfaMayCall(row, req.path, req.method)) {
       res.status(403).json({ error: "Set up two-factor authentication before accessing Hub administration." });
+      return;
+    }
+    if (row && consentRequired(row.consentVersion) && !mrbConsentExempt(req.path, req.method)) {
+      res.status(403).json({error:"Read and acknowledge the current MRB privacy notice to continue.",code:"MRB_PRIVACY_ACKNOWLEDGEMENT_REQUIRED"});
       return;
     }
     next();

@@ -31,6 +31,7 @@ export interface SessionUser {
   consentVersion?: string | null;
   /** The current privacy-policy version the server expects. */
   privacyPolicyVersion?: string;
+  privacyNoticeAvailable?: boolean;
   /** True when the user must accept the current privacy policy before continuing. */
   consentRequired?: boolean;
   /** True when 2FA is on for this account. */

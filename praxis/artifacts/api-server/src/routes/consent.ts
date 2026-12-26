@@ -4,9 +4,17 @@ import { usersTable, consentEventsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
 import { clientIp } from "../lib/auth";
-import { PRIVACY_POLICY_VERSION, consentRequired } from "../lib/popia";
+import { currentPrivacyPolicyVersion, privacyNoticeAvailable, consentRequired } from "../lib/popia";
+import { approvedMrbPrivacyNotice } from "../lib/mrbPrivacyNotice";
+import { hubMode } from "../lib/hub";
 
 const router = Router();
+router.get("/consent/notice", (_req, res) => {
+  if (hubMode() !== "mrb") { res.status(404).json({error:"Not found"}); return; }
+  res.setHeader("Cache-Control","no-store");
+  const n = approvedMrbPrivacyNotice();
+  res.json(n ? {available:true,version:n.version,notice:n.notice} : {available:false});
+});
 
 /**
  * GET /consent/status - what the signed-in user needs to accept.
@@ -15,7 +23,8 @@ const router = Router();
 router.get("/consent/status", requireAuth, (req, res) => {
   const version = req.dbUser?.consentVersion ?? null;
   res.json({
-    privacyPolicyVersion: PRIVACY_POLICY_VERSION,
+    privacyPolicyVersion: currentPrivacyPolicyVersion(),
+    privacyNoticeAvailable: privacyNoticeAvailable(),
     consentVersion: version,
     consentRequired: consentRequired(version),
   });
@@ -30,20 +39,32 @@ router.get("/consent/status", requireAuth, (req, res) => {
 router.post("/consent", requireAuth, async (req, res) => {
   if(req.impersonatorId){res.status(403).json({error:"Only the account holder can acknowledge the privacy notice."});return;}
   const userId = req.userId!;
-  const version = PRIVACY_POLICY_VERSION;
+  const version = currentPrivacyPolicyVersion();
+  if (hubMode() === "mrb") {
+    if (!privacyNoticeAvailable()) {res.status(503).json({error:"The MRB privacy notice is not yet approved."});return;}
+    if (req.body?.policyVersion !== version) {res.status(409).json({error:"The privacy notice has changed. Reload and read the new version."});return;}
+  }
 
-  await db.insert(consentEventsTable).values({
+  const record = {
     userId,
-    app: "praxis",
+    app: hubMode() === "mrb" ? "mrb" : "praxis",
     policyVersion: version,
     ip: clientIp(req as never),
     userAgent: (req.headers["user-agent"] as string | undefined) ?? null,
-  });
-
-  await db
-    .update(usersTable)
-    .set({ consentVersion: version, consentedAt: new Date(), updatedAt: new Date() })
-    .where(eq(usersTable.id, userId));
+  };
+  if (hubMode() === "mrb") {
+    await db.transaction(async tx=>{
+      await tx.insert(consentEventsTable).values(record);
+      await tx.update(usersTable)
+        .set({ consentVersion: version, consentedAt: new Date(), updatedAt: new Date() })
+        .where(eq(usersTable.id, userId));
+    });
+  } else {
+    await db.insert(consentEventsTable).values(record);
+    await db.update(usersTable)
+      .set({ consentVersion: version, consentedAt: new Date(), updatedAt: new Date() })
+      .where(eq(usersTable.id, userId));
+  }
 
   res.json({ ok: true, privacyPolicyVersion: version });
 });
